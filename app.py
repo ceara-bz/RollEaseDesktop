@@ -185,6 +185,7 @@ class RollEaseDesktopApp(tk.Tk):
         self._preview_pil_cache: OrderedDict[tuple[str, int, int], Image.Image] = OrderedDict()
         self._thumb_cache: OrderedDict[tuple[str, int, int, int, int], ImageTk.PhotoImage] = OrderedDict()
         self._active_grid_resize_cb = None
+        self._active_refresh_single_cb = None
         self._lan_event_queue: queue.Queue = queue.Queue()
         self._lan_log_lbl: tk.Label | None = None
         self._active_wheel_canvas: tk.Canvas | None = None
@@ -637,14 +638,20 @@ class RollEaseDesktopApp(tk.Tk):
             return
         self.store.toggle_photo_star(self.selected_photo_path)
         if self.current_tab == "albums":
-            self._render_picasa_album_wall()
+            if not self._filter_only_starred and self._active_refresh_single_cb and self.selected_frame_no:
+                self._active_refresh_single_cb(self.selected_frame_no, self.selected_photo_path)
+            else:
+                self._render_picasa_album_wall()
 
     def _shortcut_rotate_selected(self, delta_deg: int):
         if isinstance(self.focus_get(), tk.Entry) or not self.selected_photo_path:
             return
         self.store.rotate_photo_preview(self.selected_photo_path, delta_deg)
         if self.current_tab == "albums":
-            self._render_picasa_album_wall()
+            if self._active_refresh_single_cb and self.selected_frame_no:
+                self._active_refresh_single_cb(self.selected_frame_no, self.selected_photo_path)
+            else:
+                self._render_picasa_album_wall()
 
     def _show_roll_context_menu(self, event, rec: dict):
         bucket = classify_roll_bucket(rec)
@@ -684,10 +691,10 @@ class RollEaseDesktopApp(tk.Tk):
         starred = str(path.resolve()).lower() in self.store.get_starred_photos()
         menu = tk.Menu(self, tearoff=0)
         menu.add_command(label="单图看图", command=lambda: (setattr(self, "selected_frame_no", frame_no), setattr(self, "selected_photo_path", path), self._set_view_mode("full")))
-        menu.add_command(label=("取消星标 (S)" if starred else "标星精选 (S)"), command=lambda p=path: (self.store.toggle_photo_star(p), self._render_picasa_album_wall()))
+        menu.add_command(label=("取消星标 (S)" if starred else "标星精选 (S)"), command=lambda p=path, f=frame_no: (self.store.toggle_photo_star(p), self._active_refresh_single_cb(f, p) if (not self._filter_only_starred and self._active_refresh_single_cb) else self._render_picasa_album_wall()))
         menu.add_separator()
-        menu.add_command(label="左转 90°（仅预览）", command=lambda p=path: (self.store.rotate_photo_preview(p, -90), self._render_picasa_album_wall()))
-        menu.add_command(label="右转 90°（仅预览 · R）", command=lambda p=path: (self.store.rotate_photo_preview(p, 90), self._render_picasa_album_wall()))
+        menu.add_command(label="左转 90°（仅预览）", command=lambda p=path, f=frame_no: (self.store.rotate_photo_preview(p, -90), self._active_refresh_single_cb(f, p) if self._active_refresh_single_cb else self._render_picasa_album_wall()))
+        menu.add_command(label="右转 90°（仅预览 · R）", command=lambda p=path, f=frame_no: (self.store.rotate_photo_preview(p, 90), self._active_refresh_single_cb(f, p) if self._active_refresh_single_cb else self._render_picasa_album_wall()))
         menu.add_separator()
         menu.add_command(label="编辑本帧 GPS...", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta))
         if fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None:
@@ -1060,6 +1067,7 @@ class RollEaseDesktopApp(tk.Tk):
         s = self.skin
         self._active_select_cb = None
         self._active_grid_resize_cb = None
+        self._active_refresh_single_cb = None
         for w in self.stage_host.winfo_children():
             w.destroy()
         self._thumb_refs.clear()
@@ -1214,6 +1222,8 @@ class RollEaseDesktopApp(tk.Tk):
 
         cell_frames: dict[int, tk.Frame] = {}
         card_entries: list[tuple[int, Path, tk.Frame, tk.Frame, tk.Label]] = []
+        card_by_fno: dict[int, tuple[Path, tk.Frame, tk.Frame, tk.Label]] = {}
+        card_img_refs: dict[int, ImageTk.PhotoImage] = {}
 
         def _select_photo(fno: int, path: Path):
             self.selected_frame_no = fno
@@ -1256,6 +1266,7 @@ class RollEaseDesktopApp(tk.Tk):
             img_lbl.pack(expand=True)
             cell_frames[idx] = outer
             card_entries.append((idx, p, outer, inner_matte, img_lbl))
+            card_by_fno[idx] = (p, outer, inner_matte, img_lbl)
 
             fm = exif_by_frame.get(idx)
             for w in (outer, inner_matte, img_lbl):
@@ -1315,20 +1326,42 @@ class RollEaseDesktopApp(tk.Tk):
                 return
             last_layout_sig[0] = sig
 
-            new_refs: list[ImageTk.PhotoImage] = []
-            for pos, (_fno, p, outer, inner_matte, img_lbl) in enumerate(card_entries):
+            for pos, (fno_i, p, outer, inner_matte, img_lbl) in enumerate(card_entries):
                 inner_matte.config(width=tw, height=th)
                 try:
                     tk_im = self._get_cached_thumb(p, tw, th, fast=fast)
-                    new_refs.append(tk_im)
+                    card_img_refs[fno_i] = tk_im
                     img_lbl.config(image=tk_im, text="")
                 except Exception:
                     img_lbl.config(image="", text="无法预览", bg="#F4F5F7", fg="#8A929E")
                 outer.grid(row=pos // cols, column=pos % cols, padx=6, pady=9, sticky="n")
-            self._thumb_refs = new_refs
+            self._thumb_refs = list(card_img_refs.values())
             scroll_cv.configure(scrollregion=scroll_cv.bbox("all"))
 
+        def _refresh_single_photo(fno: int, path: Path):
+            """旋转或标星时仅就地刷新单张缩略图 + 右侧预览图 + 托盘，零整页重建、零闪烁！"""
+            entry = card_by_fno.get(fno)
+            if entry is not None:
+                p_cur, _outer, inner_m, img_l = entry
+                if img_l.winfo_exists():
+                    _, tw, th, _ = last_layout_sig[0]
+                    tw = tw if tw > 0 else 120
+                    th = th if th > 0 else 96
+                    try:
+                        tk_im = self._get_cached_thumb(p_cur, tw, th, fast=False)
+                        card_img_refs[fno] = tk_im
+                        self._thumb_refs = list(card_img_refs.values())
+                        img_l.config(image=tk_im, text="")
+                    except Exception:
+                        pass
+            fm = exif_by_frame.get(fno)
+            notes = frame_map.get(fno, [])
+            self._update_blue_bar_and_tray(rec, fno, path, fm, notes)
+            if right_preview_host is not None and right_preview_host.winfo_exists():
+                self._render_right_preview_panel(right_preview_host, rec, photos, fno, path, fm, notes)
+
         self._active_grid_resize_cb = _apply_layout
+        self._active_refresh_single_cb = _refresh_single_photo
 
         def _on_cv_configure(e):
             if e.width < 120:
@@ -1351,6 +1384,77 @@ class RollEaseDesktopApp(tk.Tk):
         init_fno = self.selected_frame_no if (self.selected_frame_no in valid_ids) else valid_ids[0]
         _select_photo(init_fno, photos[init_fno - 1])
 
+    def _ensure_right_preview_panel(self, host: tk.Frame) -> dict:
+        """首次构建分栏模式右侧预览面板的持久控件骨架；后续切图/旋转/标星全部就地更新，零销毁零闪烁！"""
+        ui = getattr(host, "_preview_ui", None)
+        if ui is not None and ui["img_lbl"].winfo_exists():
+            return ui
+
+        s = self.skin
+        for w in host.winfo_children():
+            w.destroy()
+
+        state: dict = {"rec": None, "frame_no": 1, "path": None, "fmeta": None}
+
+        # 顶栏：帧号 + 标星/旋转 + 上一张/下一张 + 全屏看图（持久复用，不重建）
+        bar = tk.Frame(host, bg=s.chrome_bg, padx=12, pady=6)
+        bar.pack(fill="x")
+        title_lbl = tk.Label(bar, text="", font=("Microsoft YaHei UI", 9, "bold"), bg=s.chrome_bg, fg=s.text)
+        title_lbl.pack(side="left")
+
+        PicasaPillButton(bar, text="全屏看图", variant="blue", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._set_view_mode("full")).pack(side="right", padx=2)
+        PicasaPillButton(bar, text="下一张 ›", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._step_selected_photo(1)).pack(side="right", padx=2)
+        PicasaPillButton(bar, text="‹ 上一张", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._step_selected_photo(-1)).pack(side="right", padx=2)
+        PicasaPillButton(bar, text="↻ 90°", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._shortcut_rotate_selected(90)).pack(side="right", padx=2)
+        PicasaPillButton(bar, text="↺ 90°", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._shortcut_rotate_selected(-90)).pack(side="right", padx=2)
+        star_lbl = tk.Label(
+            bar, text="☆ 标星", font=("Microsoft YaHei UI", 8), bg="#FFFFFF", fg=s.text,
+            highlightbackground="#B4B9C2", highlightthickness=1, padx=8, pady=3, cursor="hand2",
+        )
+        star_lbl.pack(side="right", padx=4)
+        star_lbl.bind("<Button-1>", lambda _e: self._shortcut_star_selected())
+
+        # 中间大图区（持久深灰画布，切图/旋转仅替换 image，零白屏闪烁）
+        img_wrap = tk.Frame(host, bg="#1C2026")
+        img_wrap.pack(fill="both", expand=True, padx=10, pady=8)
+        img_lbl = tk.Label(img_wrap, bg="#1C2026", fg="#9AA2AF", cursor="hand2")
+        img_lbl.pack(expand=True)
+        img_lbl.bind("<Double-Button-1>", lambda _e: self._set_view_mode("full"))
+
+        # 底部拍摄参数信息面板（持久复用）
+        info = tk.Frame(host, bg=s.surface, padx=14, pady=10)
+        info.pack(fill="x")
+        specs_lbl = tk.Label(info, text="", font=("Microsoft YaHei UI", 9, "bold"), bg=s.surface, fg=s.text, anchor="w")
+        specs_lbl.pack(fill="x")
+        gps_note_lbl = tk.Label(info, text="", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted, anchor="w", wraplength=520)
+        gps_note_lbl.pack(fill="x", pady=(4, 6))
+
+        act = tk.Frame(info, bg=s.surface)
+        act.pack(fill="x")
+        PicasaPillButton(
+            act, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 15), height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
+            command=lambda: self._edit_single_frame_gps_dialog(state["rec"], state["frame_no"], state["fmeta"]) if state["rec"] else None,
+        ).pack(side="left")
+        map_btn = PicasaPillButton(
+            act, text="在地图中查看", variant="blue", height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
+            command=lambda: self._open_gps_in_map(float(state["fmeta"]["latitude"]), float(state["fmeta"]["longitude"])) if (state["fmeta"] and state["fmeta"].get("latitude") is not None) else None,
+        )
+        tk.Label(act, text="仅预览匹配 · 点击底栏「写入 EXIF+GPS」才写入原图", font=("Microsoft YaHei UI", 8), bg=s.surface, fg="#88909A").pack(side="right")
+
+        ui = {
+            "state": state,
+            "title_lbl": title_lbl,
+            "star_lbl": star_lbl,
+            "img_wrap": img_wrap,
+            "img_lbl": img_lbl,
+            "specs_lbl": specs_lbl,
+            "gps_note_lbl": gps_note_lbl,
+            "map_btn": map_btn,
+            "map_shown": False,
+        }
+        host._preview_ui = ui
+        return ui
+
     def _render_right_preview_panel(
         self,
         host: tk.Frame,
@@ -1361,49 +1465,40 @@ class RollEaseDesktopApp(tk.Tk):
         fmeta: dict | None,
         notes: list[str],
     ):
-        """分栏模式右侧实时大预览窗 + 拍摄参数/笔记/GPS 信息卡片（零弹窗）。"""
+        """分栏模式右侧实时大预览窗：全部控件持久复用，切图/旋转/标星零销毁、零闪烁。"""
         s = self.skin
-        for w in host.winfo_children():
-            w.destroy()
+        ui = self._ensure_right_preview_panel(host)
+        ui["state"].update({"rec": rec, "frame_no": frame_no, "path": path, "fmeta": fmeta})
 
-        # 顶栏：帧号 + 标星/旋转 + 上一张/下一张 + 全屏看图
         is_star = str(path.resolve()).lower() in self.store.get_starred_photos()
-        bar = tk.Frame(host, bg=s.chrome_bg, padx=12, pady=6)
-        bar.pack(fill="x")
-        tk.Label(bar, text=f"#{frame_no:02d} / {len(photos)}  ·  {path.name}", font=("Microsoft YaHei UI", 9, "bold"), bg=s.chrome_bg, fg=s.text).pack(side="left")
-        PicasaPillButton(bar, text="全屏看图", variant="blue", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._set_view_mode("full")).pack(side="right", padx=2)
-        PicasaPillButton(bar, text="下一张 ›", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._step_selected_photo(1)).pack(side="right", padx=2)
-        PicasaPillButton(bar, text="‹ 上一张", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._step_selected_photo(-1)).pack(side="right", padx=2)
-        PicasaPillButton(bar, text="↻ 90°", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._shortcut_rotate_selected(90)).pack(side="right", padx=2)
-        PicasaPillButton(bar, text="↺ 90°", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._shortcut_rotate_selected(-90)).pack(side="right", padx=2)
-        PicasaPillButton(bar, text=("★ 已标星" if is_star else "☆ 标星"), active=is_star, height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=self._shortcut_star_selected).pack(side="right", padx=2)
+        ui["title_lbl"].config(text=f"#{frame_no:02d} / {len(photos)}  ·  {path.name}")
+        ui["star_lbl"].config(
+            text=("★ 已标星" if is_star else "☆ 标星"),
+            bg=("#25648B" if is_star else "#FFFFFF"),
+            fg=("#FFFFFF" if is_star else s.text),
+        )
 
-        # 中间大图区（点击图片可进入全屏看图）
-        img_wrap = tk.Frame(host, bg="#1C2026")
-        img_wrap.pack(fill="both", expand=True, padx=10, pady=8)
-        host.update_idletasks()
-        pw = max(480, host.winfo_width() - 40)
-        ph = max(320, host.winfo_height() - 210)
+        # 使用当前容器真实尺寸（仅首次未布局时 fallback，不强制全窗口 update_idletasks 避免闪烁）
+        w_cur = ui["img_wrap"].winfo_width()
+        h_cur = ui["img_wrap"].winfo_height()
+        if w_cur < 80 or h_cur < 80:
+            host.update_idletasks()
+            w_cur = ui["img_wrap"].winfo_width()
+            h_cur = ui["img_wrap"].winfo_height()
+        pw = max(420, w_cur - 16)
+        ph = max(280, h_cur - 16)
         try:
             im = self._load_preview_pil(path)
             res_str = f"{im.width}×{im.height}"
             im.thumbnail((pw, ph), Image.LANCZOS)
             self._right_preview_ref = ImageTk.PhotoImage(im)
-            lbl = tk.Label(img_wrap, image=self._right_preview_ref, bg="#1C2026", cursor="hand2")
-            lbl.pack(expand=True)
-            lbl.bind("<Double-Button-1>", lambda _e: self._set_view_mode("full"))
+            ui["img_lbl"].config(image=self._right_preview_ref, text="")
         except Exception:
             res_str = ""
-            tk.Label(img_wrap, text="无法加载预览图", bg="#1C2026", fg="#9AA2AF").pack(expand=True)
+            ui["img_lbl"].config(image="", text="无法加载预览图")
 
-        # 底部拍摄参数信息面板（按文件名顺序只读预览，不自动改写 EXIF）
         specs = extract_frame_shooting_specs(notes, fmeta)
-        info = tk.Frame(host, bg=s.surface, padx=14, pady=10)
-        info.pack(fill="x")
-        spec_items = [
-            f"🎞 {rec['filmName']}",
-            f"📷 {rec['camera']}",
-        ]
+        spec_items = [rec["filmName"], rec["camera"]]
         if specs["lens"]:
             spec_items.append(f"镜头 {specs['lens']}")
         if specs["aperture"]:
@@ -1414,24 +1509,19 @@ class RollEaseDesktopApp(tk.Tk):
             spec_items.append(specs["iso"])
         if res_str:
             spec_items.append(res_str)
-        tk.Label(info, text="   ·   ".join(spec_items), font=("Microsoft YaHei UI", 9, "bold"), bg=s.surface, fg=s.text, anchor="w").pack(fill="x")
+        ui["specs_lbl"].config(text="   ·   ".join(spec_items))
 
-        gps_str = f"📍 GPS：{specs['gps']}" if specs["gps"] else "📍 暂无 GPS 坐标"
-        note_str = f"   |   📝 笔记：{specs['note']}" if specs["note"] else ""
-        tk.Label(info, text=f"{gps_str}{note_str}", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted, anchor="w", wraplength=max(420, pw)).pack(fill="x", pady=(4, 6))
+        gps_str = f"GPS：{specs['gps']}" if specs["gps"] else "暂无 GPS 坐标"
+        note_str = f"   |   笔记：{specs['note']}" if specs["note"] else ""
+        ui["gps_note_lbl"].config(text=f"{gps_str}{note_str}", wraplength=max(420, pw))
 
-        act = tk.Frame(info, bg=s.surface)
-        act.pack(fill="x")
-        PicasaPillButton(
-            act, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 15), height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
-            command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta),
-        ).pack(side="left")
-        if specs["gps"] and fmeta:
-            PicasaPillButton(
-                act, text="在地图中查看", variant="blue", height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
-                command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])),
-            ).pack(side="left", padx=6)
-        tk.Label(act, text="仅预览匹配 · 点击「手动写入 EXIF+GPS」才写入原图", font=("Microsoft YaHei UI", 8), bg=s.surface, fg="#88909A").pack(side="right")
+        has_gps = bool(specs["gps"] and fmeta and fmeta.get("latitude") is not None)
+        if has_gps and not ui["map_shown"]:
+            ui["map_btn"].pack(side="left", padx=6)
+            ui["map_shown"] = True
+        elif not has_gps and ui["map_shown"]:
+            ui["map_btn"].pack_forget()
+            ui["map_shown"] = False
 
     def _render_inline_fullscreen_viewer(
         self,
