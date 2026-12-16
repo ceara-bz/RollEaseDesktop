@@ -250,7 +250,9 @@ class PicasaSectionHeader(tk.Canvas):
         self._w_px = width
         self._h_px = height
         self._hover = False
-        self._bg_im: ImageTk.PhotoImage | None = None
+        self._im_norm: ImageTk.PhotoImage | None = None
+        self._im_hov: ImageTk.PhotoImage | None = None
+        self._bg_id: int | None = None
 
         self._redraw()
         self.bind("<Configure>", self._on_resize)
@@ -264,14 +266,14 @@ class PicasaSectionHeader(tk.Canvas):
             self._redraw()
 
     def _set_hover(self, state: bool):
+        if self._hover == state:
+            return
         self._hover = state
-        self._redraw()
+        if self._bg_id is not None and self._im_norm is not None and self._im_hov is not None:
+            self.itemconfig(self._bg_id, image=self._im_hov if state else self._im_norm)
 
-    def _redraw(self):
-        self.delete("all")
+    def _render_bg(self, top_c: tuple[int, int, int], bot_c: tuple[int, int, int]) -> ImageTk.PhotoImage:
         w, h = max(80, self._w_px), self._h_px
-        top_c = (247, 249, 251) if self._hover else (243, 244, 246)
-        bot_c = (234, 238, 243) if self._hover else (231, 233, 236)
         im = Image.new("RGB", (w, h), top_c)
         d = ImageDraw.Draw(im)
         for y in range(h):
@@ -280,8 +282,14 @@ class PicasaSectionHeader(tk.Canvas):
         d.line([(0, 0), (w, 0)], fill=(208, 211, 217))
         d.line([(0, 1), (w, 1)], fill=(252, 252, 253))
         d.line([(0, h - 1), (w, h - 1)], fill=(196, 200, 207))
-        self._bg_im = ImageTk.PhotoImage(im)
-        self.create_image(0, 0, anchor="nw", image=self._bg_im)
+        return ImageTk.PhotoImage(im)
+
+    def _redraw(self):
+        self.delete("all")
+        h = self._h_px
+        self._im_norm = self._render_bg((243, 244, 246), (231, 233, 236))
+        self._im_hov = self._render_bg((247, 249, 251), (234, 238, 243))
+        self._bg_id = self.create_image(0, 0, anchor="nw", image=self._im_hov if self._hover else self._im_norm)
 
         # 轻量级 Picasa 3 左侧小圆纽 + 翡翠绿三角
         cx, cy = 13, h // 2
@@ -338,9 +346,10 @@ class PicasaSegmentedBar(tk.Canvas):
         self._w_px = max(40, cur_x)
         self._h_px = max(height, max_ic_h + 12, f_obj.metrics("linespace") + 10)
         super().__init__(parent, width=self._w_px, height=self._h_px, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
-        self._bg_im: ImageTk.PhotoImage | None = None
+        self._bg_cache: dict[int, ImageTk.PhotoImage] = {}
+        self._bg_id: int | None = None
 
-        self._redraw()
+        self._init_draw()
         self.bind("<Motion>", self._on_motion)
         self.bind("<Leave>", lambda _e: self._set_hover(-1))
         self.bind("<ButtonRelease-1>", self._on_click)
@@ -354,7 +363,8 @@ class PicasaSegmentedBar(tk.Canvas):
     def _set_hover(self, idx: int):
         if idx != self._hover_idx:
             self._hover_idx = idx
-            self._redraw()
+            if self._bg_id is not None:
+                self.itemconfig(self._bg_id, image=self._get_bg_for_hover(idx))
 
     def _on_motion(self, event):
         self._set_hover(self._hit_index(event.x))
@@ -366,8 +376,10 @@ class PicasaSegmentedBar(tk.Canvas):
             if cb:
                 cb()
 
-    def _redraw(self):
-        self.delete("all")
+    def _get_bg_for_hover(self, hover_idx: int) -> ImageTk.PhotoImage:
+        cached = self._bg_cache.get(hover_idx)
+        if cached is not None:
+            return cached
         s = 2
         W, H, R = self._w_px * s, self._h_px * s, self._radius * s
         bg_rgb = tuple(int(self._parent_bg.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
@@ -377,9 +389,9 @@ class PicasaSegmentedBar(tk.Canvas):
 
         for i, (x0, x1) in enumerate(self._segs):
             active = self._items[i][3]
-            hovered = (i == self._hover_idx)
+            hovered = (i == hover_idx)
             if active:
-                t_col, b_col = (188, 212, 236), (214, 230, 246)  # Picasa 沉孔天蓝激活态
+                t_col, b_col = (188, 212, 236), (214, 230, 246)
             elif hovered:
                 t_col, b_col = (246, 250, 255), (218, 232, 248)
             else:
@@ -399,8 +411,13 @@ class PicasaSegmentedBar(tk.Canvas):
         bd.rounded_rectangle([1, 1, W - 2, H - 2], radius=R, outline=(168, 174, 184, 255), width=2)
         bd.rounded_rectangle([3, 3, W - 4, H - 4], radius=max(2, R - 2), outline=(255, 255, 255, 195), width=2)
 
-        self._bg_im = ImageTk.PhotoImage(base.resize((self._w_px, self._h_px), Image.Resampling.LANCZOS).convert("RGB"))
-        self.create_image(0, 0, anchor="nw", image=self._bg_im)
+        im = ImageTk.PhotoImage(base.resize((self._w_px, self._h_px), Image.Resampling.LANCZOS).convert("RGB"))
+        self._bg_cache[hover_idx] = im
+        return im
+
+    def _init_draw(self):
+        self.delete("all")
+        self._bg_id = self.create_image(0, 0, anchor="nw", image=self._get_bg_for_hover(-1))
 
         cy = self._h_px // 2
         for i, (x0, x1) in enumerate(self._segs):

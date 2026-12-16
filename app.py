@@ -181,6 +181,7 @@ class RollEaseDesktopApp(tk.Tk):
         self._lan_event_queue: queue.Queue = queue.Queue()
         self._lan_log_lbl: tk.Label | None = None
         self._active_wheel_canvas: tk.Canvas | None = None
+        self._left_row_registry: list[tuple[str, str, tk.Frame, tk.Label, tk.Label | None, tk.Label | None]] = []
 
         self.lan_server = LanSyncServer(
             db_path=DB_PATH,
@@ -603,17 +604,17 @@ class RollEaseDesktopApp(tk.Tk):
         album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
         menu = tk.Menu(self, tearoff=0)
         if album_dir:
-            menu.add_command(label="📂 在资源管理器中打开文件夹", command=lambda d=album_dir: os.startfile(str(d)))
+            menu.add_command(label="在资源管理器中打开文件夹", command=lambda d=album_dir: os.startfile(str(d)))
         if bucket == "unsynced_album":
-            menu.add_command(label="🔗 匹配手机拍摄信息 → 归入胶卷相册", command=lambda r=rec: self._match_phone_roll_dialog(r))
+            menu.add_command(label="匹配手机拍摄信息 -> 归入胶卷相册", command=lambda r=rec: self._match_phone_roll_dialog(r))
         elif bucket == "unsynced_info":
-            menu.add_command(label="📂 匹配本地相册 → 归入胶卷相册", command=lambda r=rec: self._match_local_album_dialog(r))
+            menu.add_command(label="匹配本地相册 -> 归入胶卷相册", command=lambda r=rec: self._match_local_album_dialog(r))
         elif bucket == "matched":
-            menu.add_command(label="✨ 手动写入 EXIF + GPS", command=lambda r=rec: self._run_write_exif(r, self.store.get_frame_exif_for_record(r)))
-            menu.add_command(label="🔄 解除相册与手机信息绑定", command=lambda r=rec: self._confirm_unbind_roll(r))
-        menu.add_command(label="✏️ 编辑卷信息...", command=lambda r=rec: self._edit_roll_meta_dialog(r))
+            menu.add_command(label="手动写入 EXIF + GPS", command=lambda r=rec: self._run_write_exif(r, self.store.get_frame_exif_for_record(r)))
+            menu.add_command(label="解除相册与手机信息绑定", command=lambda r=rec: self._confirm_unbind_roll(r))
+        menu.add_command(label="编辑卷信息...", command=lambda r=rec: self._edit_roll_meta_dialog(r))
         menu.add_separator()
-        menu.add_command(label="🗑 从相册库移除（不删硬盘原图）", command=lambda r=rec: self._confirm_delete_roll(r))
+        menu.add_command(label="从相册库移除（不删硬盘原图）", command=lambda r=rec: self._confirm_delete_roll(r))
         menu.tk_popup(event.x_root, event.y_root)
 
     def _confirm_unbind_roll(self, rec: dict):
@@ -635,16 +636,16 @@ class RollEaseDesktopApp(tk.Tk):
     def _show_photo_context_menu(self, event, rec: dict, frame_no: int, path: Path, fmeta: dict | None):
         starred = str(path.resolve()).lower() in self.store.get_starred_photos()
         menu = tk.Menu(self, tearoff=0)
-        menu.add_command(label="🔍 全屏看图", command=lambda: (setattr(self, "selected_frame_no", frame_no), setattr(self, "selected_photo_path", path), self._set_view_mode("full")))
-        menu.add_command(label=("☆ 取消星标" if starred else "⭐ 标星精选 (S)"), command=lambda p=path: (self.store.toggle_photo_star(p), self._render_picasa_album_wall()))
+        menu.add_command(label="单图看图", command=lambda: (setattr(self, "selected_frame_no", frame_no), setattr(self, "selected_photo_path", path), self._set_view_mode("full")))
+        menu.add_command(label=("取消星标 (S)" if starred else "标星精选 (S)"), command=lambda p=path: (self.store.toggle_photo_star(p), self._render_picasa_album_wall()))
         menu.add_separator()
-        menu.add_command(label="↺ 左转 90°（仅预览）", command=lambda p=path: (self.store.rotate_photo_preview(p, -90), self._render_picasa_album_wall()))
-        menu.add_command(label="↻ 右转 90°（仅预览 · R）", command=lambda p=path: (self.store.rotate_photo_preview(p, 90), self._render_picasa_album_wall()))
+        menu.add_command(label="左转 90°（仅预览）", command=lambda p=path: (self.store.rotate_photo_preview(p, -90), self._render_picasa_album_wall()))
+        menu.add_command(label="右转 90°（仅预览 · R）", command=lambda p=path: (self.store.rotate_photo_preview(p, 90), self._render_picasa_album_wall()))
         menu.add_separator()
-        menu.add_command(label="📍 编辑本帧 GPS...", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta))
+        menu.add_command(label="编辑本帧 GPS...", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta))
         if fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None:
-            menu.add_command(label="🌐 在地图中查看", command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])))
-        menu.add_command(label="📂 在资源管理器中定位此照片", command=lambda p=path: subprocess.run(["explorer", "/select,", str(p)], check=False))
+            menu.add_command(label="在地图中查看", command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])))
+        menu.add_command(label="在资源管理器中定位此照片", command=lambda p=path: subprocess.run(["explorer", "/select,", str(p)], check=False))
         menu.tk_popup(event.x_root, event.y_root)
 
     def _on_zoom_changed(self, _val=None):
@@ -663,7 +664,9 @@ class RollEaseDesktopApp(tk.Tk):
     def _build_picasa_left_tree(self):
         s = self.skin
         sel_bg = s.accent  # 官方 Picasa 3 #25648B 深海青蓝选中条
+        hov_bg = s.accent_soft  # 官方 Picasa 3 #83A7BD 悬停青蓝
 
+        self._left_row_registry.clear()
         for w in self.left_host.winfo_children():
             w.destroy()
 
@@ -677,6 +680,41 @@ class RollEaseDesktopApp(tk.Tk):
         cv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self._bind_canvas_wheel(cv)
+
+        def _is_row_selected(kind: str, key: str) -> bool:
+            if kind == "roll":
+                return self.current_tab == "albums" and self.selected_roll_id == key
+            return self.current_tab == key
+
+        def _paint_row(row_w: tk.Frame, lbl_w: tk.Label, cnt_w: tk.Label | None, ic_w: tk.Label | None, state: str):
+            if not row_w.winfo_exists():
+                return
+            if state == "selected":
+                bg, fg, cfg = sel_bg, "#FFFFFF", "#E6F0F7"
+            elif state == "hover":
+                bg, fg, cfg = hov_bg, "#FFFFFF", "#EEF6FA"
+            else:
+                bg, fg, cfg = s.sidebar_bg, s.text, s.muted
+            row_w.config(bg=bg)
+            lbl_w.config(bg=bg, fg=fg)
+            if cnt_w is not None:
+                cnt_w.config(bg=bg, fg=cfg)
+            if ic_w is not None:
+                ic_w.config(bg=bg)
+
+        def _bind_row_hover(kind: str, key: str, row_w: tk.Frame, lbl_w: tk.Label, cnt_w: tk.Label | None, ic_w: tk.Label | None):
+            # 仅在父容器 row 上绑定 <Enter>/<Leave>，彻底根治鼠标在图标/文字/计数之间移动导致的闪烁抖动！
+            def _on_enter(_e):
+                if not _is_row_selected(kind, key):
+                    _paint_row(row_w, lbl_w, cnt_w, ic_w, "hover")
+
+            def _on_leave(_e):
+                if not _is_row_selected(kind, key):
+                    _paint_row(row_w, lbl_w, cnt_w, ic_w, "normal")
+
+            row_w.bind("<Enter>", _on_enter)
+            row_w.bind("<Leave>", _on_leave)
+            self._left_row_registry.append((kind, key, row_w, lbl_w, cnt_w, ic_w))
 
         records = self.store.get_load_records()
         q = self._search_var.get().strip().lower()
@@ -712,7 +750,6 @@ class RollEaseDesktopApp(tk.Tk):
 
         def _render_roll_rows(items: list[tuple[dict, int]], icon_name: str, group_by_year: bool = False):
             ic = self.assets.get_picasa_icon(icon_name, 16)
-            hov_bg = s.accent_soft  # 官方 Picasa 3 #83A7BD
             last_year = None
             for r, g_cnt in items:
                 if group_by_year:
@@ -723,7 +760,7 @@ class RollEaseDesktopApp(tk.Tk):
                         yr_row.pack(fill="x")
                         tk.Label(yr_row, text=yr, font=("Segoe UI", 8), bg=s.sidebar_bg, fg="#858C96").pack(side="left", padx=(0, 6))
                         tk.Frame(yr_row, bg="#D4D7DD", height=1).pack(side="left", fill="x", expand=True, pady=5)
-                is_sel = (self.current_tab == "albums" and r["syncId"] == self.selected_roll_id)
+                is_sel = _is_row_selected("roll", r["syncId"])
                 row_bg = sel_bg if is_sel else s.sidebar_bg
                 row_fg = "#FFFFFF" if is_sel else s.text
                 cnt_fg = "#E6F0F7" if is_sel else s.muted
@@ -747,13 +784,10 @@ class RollEaseDesktopApp(tk.Tk):
                     self._full_zoom = 0.0
                     self._switch_tab("albums")
 
-                targets = [w for w in (row, lbl, cnt_lbl, ic_lbl) if w is not None]
-                for w in targets:
+                for w in [w for w in (row, lbl, cnt_lbl, ic_lbl) if w is not None]:
                     w.bind("<Button-1>", _pick)
                     w.bind("<Button-3>", lambda e, rec_item=r: self._show_roll_context_menu(e, rec_item))
-                    if not is_sel:
-                        w.bind("<Enter>", lambda _e, rw=row, lb=lbl, cl=cnt_lbl, icl=ic_lbl: (rw.config(bg=hov_bg), lb.config(bg=hov_bg, fg="#FFFFFF"), cl.config(bg=hov_bg, fg="#EEF6FA"), icl.config(bg=hov_bg) if icl else None))
-                        w.bind("<Leave>", lambda _e, rw=row, lb=lbl, cl=cnt_lbl, icl=ic_lbl: (rw.config(bg=s.sidebar_bg), lb.config(bg=s.sidebar_bg, fg=s.text), cl.config(bg=s.sidebar_bg, fg=s.muted), icl.config(bg=s.sidebar_bg) if icl else None))
+                _bind_row_hover("roll", r["syncId"], row, lbl, cnt_lbl, ic_lbl)
 
         # 左侧相片文件夹分类（胶卷相册 / 未同步相册 / 未同步信息）
         for sec_key, sec_title, sec_items, sec_ic, by_year in [
@@ -782,7 +816,6 @@ class RollEaseDesktopApp(tk.Tk):
             height=25,
         ).pack(fill="x")
         if not is_tools_col:
-            hov_bg = s.accent_soft
             stock_cnt = len(self.store.get_films(in_stock_only=True))
             cam_cnt = len(self.store.get_cameras())
             for tab_id, label_txt, ic_name, badge in [
@@ -791,7 +824,7 @@ class RollEaseDesktopApp(tk.Tk):
                 ("cameras", "我的相机库", "camera", f"({cam_cnt})"),
                 ("sync", "局域网扫码同步", "sync", ""),
             ]:
-                is_sel = self.current_tab == tab_id
+                is_sel = _is_row_selected("tab", tab_id)
                 row_bg = sel_bg if is_sel else s.sidebar_bg
                 row_fg = "#FFFFFF" if is_sel else s.text
                 cnt_fg = "#E6F0F7" if is_sel else s.muted
@@ -806,12 +839,27 @@ class RollEaseDesktopApp(tk.Tk):
                 cnt_lbl = tk.Label(row, text=badge, font=("Microsoft YaHei UI", 8), bg=row_bg, fg=cnt_fg) if badge else None
                 if cnt_lbl:
                     cnt_lbl.pack(side="right")
-                targets = [w for w in (row, lbl, cnt_lbl, ic_lbl) if w is not None]
-                for w in targets:
+                for w in [w for w in (row, lbl, cnt_lbl, ic_lbl) if w is not None]:
                     w.bind("<Button-1>", lambda _e, tid=tab_id: self._switch_tab(tid))
-                    if not is_sel:
-                        w.bind("<Enter>", lambda _e, rw=row, lb=lbl, cl=cnt_lbl, icl=ic_lbl: (rw.config(bg=hov_bg), lb.config(bg=hov_bg, fg="#FFFFFF"), cl.config(bg=hov_bg, fg="#EEF6FA") if cl else None, icl.config(bg=hov_bg) if icl else None))
-                        w.bind("<Leave>", lambda _e, rw=row, lb=lbl, cl=cnt_lbl, icl=ic_lbl: (rw.config(bg=s.sidebar_bg), lb.config(bg=s.sidebar_bg, fg=s.text), cl.config(bg=s.sidebar_bg, fg=s.muted) if cl else None, icl.config(bg=s.sidebar_bg) if icl else None))
+                _bind_row_hover("tab", tab_id, row, lbl, cnt_lbl, ic_lbl)
+
+    def _update_left_selection_styles(self):
+        """就地更新左侧导航栏选中高亮，不销毁重建任何控件，彻底消除切页闪白与滚动条回弹。"""
+        s = self.skin
+        sel_bg = s.accent
+        for kind, key, row_w, lbl_w, cnt_w, ic_w in self._left_row_registry:
+            if not row_w.winfo_exists():
+                continue
+            is_sel = (self.current_tab == "albums" and self.selected_roll_id == key) if kind == "roll" else (self.current_tab == key)
+            bg = sel_bg if is_sel else s.sidebar_bg
+            fg = "#FFFFFF" if is_sel else s.text
+            cfg = "#E6F0F7" if is_sel else s.muted
+            row_w.config(bg=bg)
+            lbl_w.config(bg=bg, fg=fg)
+            if cnt_w is not None:
+                cnt_w.config(bg=bg, fg=cfg)
+            if ic_w is not None:
+                ic_w.config(bg=bg)
 
     def _refresh_view(self):
         self._build_picasa_left_tree()
@@ -824,7 +872,8 @@ class RollEaseDesktopApp(tk.Tk):
         for w in self.stage_host.winfo_children():
             w.destroy()
         self._thumb_refs.clear()
-        self._build_picasa_left_tree()
+        if not self._left_row_registry:
+            self._build_picasa_left_tree()
 
         if tab_id == "albums":
             self._render_picasa_album_wall()
@@ -836,6 +885,8 @@ class RollEaseDesktopApp(tk.Tk):
             self._render_cameras_tab()
         elif tab_id == "sync":
             self._render_sync_tab()
+
+        self._update_left_selection_styles()
 
     # =========================================================================
     # 1. Google Picasa 3 右侧相册墙
@@ -1133,8 +1184,9 @@ class RollEaseDesktopApp(tk.Tk):
                 w.bind("<Button-1>", lambda _e, fno=idx, path=p: _select_photo(fno, path))
                 w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: (_select_photo(fno, path), self._set_view_mode("full")))
                 w.bind("<Button-3>", lambda e, fno=idx, path=p, fmeta=fm: (_select_photo(fno, path), self._show_photo_context_menu(e, rec, fno, path, fmeta)))
-                w.bind("<Enter>", lambda _e, cf=outer, fno=idx: cf.config(highlightbackground="#83A7BD") if self.selected_frame_no != fno else None)
-                w.bind("<Leave>", lambda _e, cf=outer, fno=idx: cf.config(highlightbackground="#E2E5EA") if self.selected_frame_no != fno else None)
+            # 仅在外层容器绑定悬停描边，避免鼠标在图片和白边之间移动时反复闪烁
+            outer.bind("<Enter>", lambda _e, cf=outer, fno=idx: cf.config(highlightbackground="#83A7BD") if self.selected_frame_no != fno else None)
+            outer.bind("<Leave>", lambda _e, cf=outer, fno=idx: cf.config(highlightbackground="#E2E5EA") if self.selected_frame_no != fno else None)
 
         last_cols = [0]
 
