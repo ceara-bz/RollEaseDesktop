@@ -384,6 +384,83 @@ def test_review_v017_contracts():
             store.conn.close()
 
 
+def test_ui_zoom_pan_and_zero_flash():
+    """验证分栏预览 & 单图看图模式的零闪烁就地复用、Photoshop 平滑缩放与自适应满屏缩放。"""
+    import app as desktop_app
+    import sync_store
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        pdir = tmp / "roll_ui_test"
+        pdir.mkdir()
+        for i in range(1, 7):
+            Image.new("RGB", (480, 320), (35 * i % 255, 110, 170)).save(pdir / f"IMG_{i:04d}.jpg", "JPEG")
+
+        win = desktop_app.RollEaseDesktopApp()
+        win.withdraw()
+        try:
+            win.store.conn.close()
+            win.store = sync_store.DesktopStore(tmp / "ui_smoke.db")
+            win.selected_roll_id = None
+            win.store.import_local_photo_folders(pdir)
+            win._refresh_view()
+            win.update()
+
+            # 1. 默认视图为全宽白底平铺，无顶栏裁切，左栏切换标签页就地复用
+            assert win.view_mode == "grid"
+            assert win.top_bar.winfo_reqheight() >= 40
+            first_row = win._left_row_registry[0][2]
+            for tab in ("gps", "stock", "cameras", "sync", "albums"):
+                win._switch_tab(tab)
+                win.update()
+            assert win._left_row_registry[0][2] is first_row
+
+            # 2. 大图平铺与分栏模式自适应就地缩放
+            assert win._active_grid_resize_cb is not None
+            win._thumb_size_var.set(100)
+            win._active_grid_resize_cb(False)
+
+            win._set_view_mode("split")
+            win.update()
+            split_pane = [w for w in win.stage_host.winfo_children() if w.winfo_class() == "Panedwindow"][0]
+            right_host = split_pane.winfo_children()[1]
+            zc_split = right_host._preview_ui["zoom_cv"]
+            stage_before = list(win.stage_host.winfo_children())
+
+            win._step_selected_photo(1)
+            win._shortcut_rotate_selected(90)
+            win._shortcut_star_selected()
+            zc_split.zoom_by(1.18, fast=False)
+            assert zc_split.current_scale() > 0.15
+            zc_split.set_zoom(1.5, fast=False)
+            assert abs(zc_split.current_scale() - 1.5) < 1e-6
+            zc_split.set_fit()
+            assert right_host._preview_ui["zoom_cv"] is zc_split
+            assert list(win.stage_host.winfo_children()) == stage_before
+
+            # 3. 单图看图模式：切图/旋转/标星/PS连续缩放全部就地复用零闪烁
+            win._set_view_mode("full")
+            win.update()
+            assert win._full_viewer_ui is not None
+            zc_full = win._full_viewer_ui["zoom_cv"]
+            root_before = win._full_viewer_ui["root_box"]
+
+            win._step_selected_photo(1)
+            win._shortcut_rotate_selected(90)
+            win._shortcut_star_selected()
+            win._shortcut_zoom_canvas("in")
+            win._shortcut_zoom_canvas("100")
+            assert abs(zc_full.current_scale() - 1.0) < 1e-6
+            win._shortcut_zoom_canvas("in")
+            assert abs(zc_full.current_scale() - 1.18) < 1e-3
+            win._shortcut_zoom_canvas("fit")
+            win.update()
+            assert win._full_viewer_ui["zoom_cv"] is zc_full
+            assert win._full_viewer_ui["root_box"] is root_before
+        finally:
+            win._on_close()
+
+
 if __name__ == "__main__":
     test_desktop_skins()
     test_local_folder_import_and_phone_bind()
@@ -391,4 +468,5 @@ if __name__ == "__main__":
     test_sync_v4_and_gps_exif()
     test_lan_sync_server_concurrency_and_pin_lockout()
     test_review_v017_contracts()
-    print("RollEaseDesktop tests: ALL 6 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, V0.1.7 CONTRACTS) PASSED")
+    test_ui_zoom_pan_and_zero_flash()
+    print("RollEaseDesktop tests: ALL 7 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, V0.1.7+ CONTRACTS, ZERO-FLASH PS ZOOM UI) PASSED")
