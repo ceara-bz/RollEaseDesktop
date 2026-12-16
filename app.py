@@ -13,13 +13,15 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import queue
 import re
+import subprocess
 import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from glass_theme import (
     PICASA_SKIN,
@@ -48,6 +50,8 @@ from sync_store import (
     parse_gps_text,
     parse_notes_by_frame,
     preview_roll_exif_mapping,
+    protect_secret,
+    unprotect_secret,
     write_roll_exif,
 )
 
@@ -94,7 +98,13 @@ class AssetCache:
 
     def _parse_film_catalog(self) -> dict[str, str]:
         mapping: dict[str, str] = {}
-        kt = Path(r"E:\DEEPSEEK\不焦虑\FilmStock\app\src\main\java\com\filmstock\data\FilmCatalog.kt")
+        local_json = Path(__file__).resolve().parent / "assets" / "film_catalog.json"
+        if local_json.exists():
+            try:
+                return dict(json.loads(local_json.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        kt = Path(__file__).resolve().parent.parent / "FilmStock" / "app" / "src" / "main" / "java" / "com" / "filmstock" / "data" / "FilmCatalog.kt"
         if kt.exists():
             txt = kt.read_text(encoding="utf-8", errors="ignore")
             for m in re.finditer(r'CatalogFilm\("([^"]+)",\s*"[^"]*",\s*"([^"]+)"', txt):
@@ -164,11 +174,15 @@ class RollEaseDesktopApp(tk.Tk):
         self._full_zoom: float = 0.0  # 0.0 = 适应窗口；>0 = 实际倍率（1.0 / 1.5 / 2.0）
         self._filmstrip_refs: list[ImageTk.PhotoImage] = []
         self._collapsed_sections: set[str] = set()
+        self._thumb_cache: dict[tuple[str, int, int, int, int], ImageTk.PhotoImage] = {}
+        self._lan_event_queue: queue.Queue = queue.Queue()
+        self._lan_log_lbl: tk.Label | None = None
+        self._active_wheel_canvas: tk.Canvas | None = None
 
         self.lan_server = LanSyncServer(
             db_path=DB_PATH,
-            on_log=lambda msg: self.after(0, lambda m=msg: self._append_lan_log(m)),
-            on_merged=lambda _summary: self.after(0, lambda: self._refresh_view()),
+            on_log=lambda msg: self._lan_event_queue.put(("log", msg)),
+            on_merged=lambda summary: self._lan_event_queue.put(("merged", summary)),
         )
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -179,10 +193,12 @@ class RollEaseDesktopApp(tk.Tk):
         self.bind("<KeyPress-S>", lambda _e: self._shortcut_star_selected())
         self.bind("<KeyPress-r>", lambda _e: self._shortcut_rotate_selected(90))
         self.bind("<KeyPress-R>", lambda _e: self._shortcut_rotate_selected(90))
+        self.bind("<MouseWheel>", self._dispatch_mousewheel)
         self._apply_theme_root()
         self._build_menu()
         self._build_layout()
         self._switch_tab("albums")
+        self.after(150, self._poll_lan_events)
 
     def _on_close(self):
         self.lan_server.stop()
@@ -487,13 +503,69 @@ class RollEaseDesktopApp(tk.Tk):
         self._populate_top_bar()
         self._refresh_view()
 
+    @staticmethod
+    def _record_remote_id(rec: dict) -> int | None:
+        """统一获取 load_records 的帧级 EXIF 关联键（remoteId，向下兼容旧 dict 的 id）。"""
+        rid = rec.get("remoteId")
+        if rid is not None:
+            return int(rid)
+        rid2 = rec.get("id")
+        return int(rid2) if rid2 is not None else None
+
+    def _poll_lan_events(self):
+        """主线程安全消费局域网后台线程事件（绝不跨线程调用 Tk，也不重建整页）。"""
+        need_refresh = False
+        while True:
+            try:
+                kind, payload = self._lan_event_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "log":
+                ts = datetime.datetime.now().strftime("%H:%M:%S")
+                self._lan_logs.append(f"[{ts}] {payload}")
+                self._lan_logs = self._lan_logs[-20:]
+                if self._lan_log_lbl is not None and self._lan_log_lbl.winfo_exists():
+                    self._lan_log_lbl.config(text="\n".join(self._lan_logs[-4:]))
+            elif kind == "merged":
+                need_refresh = True
+        if need_refresh:
+            self._refresh_view()
+        if self.winfo_exists():
+            self.after(150, self._poll_lan_events)
+
+    def _dispatch_mousewheel(self, event):
+        cv = self._active_wheel_canvas
+        if cv is not None and cv.winfo_exists():
+            cv.yview_scroll(-1 * (event.delta // 120), "units")
+
+    def _bind_canvas_wheel(self, cv: tk.Canvas):
+        cv.bind("<Enter>", lambda _e, c=cv: setattr(self, "_active_wheel_canvas", c))
+        cv.bind("<Leave>", lambda _e, c=cv: setattr(self, "_active_wheel_canvas", None) if self._active_wheel_canvas is c else None)
+
     def _load_preview_pil(self, path: Path) -> Image.Image:
-        """按非破坏性旋转缓存加载预览图（绝不改写磁盘原图）。"""
-        im = Image.open(path)
+        """应用 EXIF 方向校正 + 非破坏性旋转缓存，加载后立即释放原图文件句柄。"""
+        with Image.open(path) as raw:
+            im = ImageOps.exif_transpose(raw).copy()
         deg = self.store.get_photo_rotations().get(str(path.resolve()).lower(), 0)
         if deg:
             im = im.rotate(-deg, expand=True)
         return im
+
+    def _get_cached_thumb(self, path: Path, thumb_w: int, thumb_h: int) -> ImageTk.PhotoImage:
+        key_str = str(path.resolve()).lower()
+        mtime_ns = path.stat().st_mtime_ns
+        rot = self.store.get_photo_rotations().get(key_str, 0)
+        ck = (key_str, mtime_ns, thumb_w, thumb_h, rot)
+        cached = self._thumb_cache.get(ck)
+        if cached is not None:
+            return cached
+        im = self._load_preview_pil(path)
+        im.thumbnail((thumb_w, thumb_h), Image.LANCZOS)
+        tk_im = ImageTk.PhotoImage(im)
+        if len(self._thumb_cache) > 400:
+            self._thumb_cache.clear()
+        self._thumb_cache[ck] = tk_im
+        return tk_im
 
     def _shortcut_star_selected(self):
         if isinstance(self.focus_get(), tk.Entry) or not self.selected_photo_path:
@@ -555,7 +627,7 @@ class RollEaseDesktopApp(tk.Tk):
         menu.add_command(label="📍 编辑本帧 GPS...", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta))
         if fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None:
             menu.add_command(label="🌐 在地图中查看", command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])))
-        menu.add_command(label="📂 在资源管理器中定位此照片", command=lambda p=path: os.system(f'explorer /select,"{p}"'))
+        menu.add_command(label="📂 在资源管理器中定位此照片", command=lambda p=path: subprocess.run(["explorer", "/select,", str(p)], check=False))
         menu.tk_popup(event.x_root, event.y_root)
 
     def _on_zoom_changed(self, _val=None):
@@ -587,6 +659,7 @@ class RollEaseDesktopApp(tk.Tk):
         cv.configure(yscrollcommand=sb.set)
         cv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+        self._bind_canvas_wheel(cv)
 
         records = self.store.get_load_records()
         q = self._search_var.get().strip().lower()
@@ -645,7 +718,8 @@ class RollEaseDesktopApp(tk.Tk):
                     ic_lbl = None
                 cnt_txt = f"({r.get('shotCount', 0)})"
                 gps_dot = " 📍" if g_cnt > 0 else ""
-                lbl = tk.Label(row, text=f"{r['filmName'][:15]} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
+                disp_name = r["filmName"] if len(r["filmName"]) <= 15 else (r["filmName"][:14] + "…")
+                lbl = tk.Label(row, text=f"{disp_name} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
                 lbl.pack(side="left", fill="x", expand=True)
 
                 def _pick(_e=None, sid=r["syncId"]):
@@ -659,6 +733,9 @@ class RollEaseDesktopApp(tk.Tk):
                 for w in targets:
                     w.bind("<Button-1>", _pick)
                     w.bind("<Button-3>", lambda e, rec_item=r: self._show_roll_context_menu(e, rec_item))
+                    if not is_sel:
+                        w.bind("<Enter>", lambda _e, rw=row, lb=lbl, icl=ic_lbl: (rw.config(bg="#DCE6F0"), lb.config(bg="#DCE6F0"), icl.config(bg="#DCE6F0") if icl else None))
+                        w.bind("<Leave>", lambda _e, rw=row, lb=lbl, icl=ic_lbl: (rw.config(bg=s.sidebar_bg), lb.config(bg=s.sidebar_bg), icl.config(bg=s.sidebar_bg) if icl else None))
 
         # 左侧 3 个 100% 全宽贴边相连的可折叠 Picasa 3 分组标题栏（带白银圆纽+绿三角）
         for sec_key, sec_title, sec_items, sec_ic, by_year in [
@@ -712,11 +789,11 @@ class RollEaseDesktopApp(tk.Tk):
             try:
                 size_mb = path.stat().st_size / (1024 * 1024)
                 size_txt = f"{size_mb:.1f} MB"
-                im = Image.open(path)
+                im = self._load_preview_pil(path)
                 res_txt = f"{im.width}×{im.height} 像素"
                 im.thumbnail((62, 48), Image.LANCZOS)
                 self._tray_thumb_ref = ImageTk.PhotoImage(im)
-                self.tray_thumb_lbl.config(image=self._tray_thumb_ref, text="", bg="#181B20")
+                self.tray_thumb_lbl.config(image=self._tray_thumb_ref, text="", bg="#FFFFFF")
             except Exception:
                 self.tray_thumb_lbl.config(image="", text="🖼", bg="#E8EAEE")
         else:
@@ -966,7 +1043,7 @@ class RollEaseDesktopApp(tk.Tk):
         scroll_cv.configure(yscrollcommand=vsb.set)
         scroll_cv.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
-        scroll_cv.bind_all("<MouseWheel>", lambda e: scroll_cv.yview_scroll(-1 * (e.delta // 120), "units"))
+        self._bind_canvas_wheel(scroll_cv)
 
         cell_frames: dict[int, tk.Frame] = {}
         starred_set = self.store.get_starred_photos()
@@ -996,18 +1073,17 @@ class RollEaseDesktopApp(tk.Tk):
         for pos, (idx, p) in enumerate(display_items):
             r_i = pos // cols
             c_i = pos % cols
-            card = tk.Frame(grid_host, bg="#FFFFFF", highlightbackground="#C8CCD2", highlightthickness=1, padx=3, pady=3, cursor="hand2")
-            card.grid(row=r_i, column=c_i, padx=6, pady=6, sticky="n")
+            # 官方 Picasa 3 constants.ui: thumbsel_color1=#009EFF 外圈 + thumbsel_color2=#FFFFFF 照片白边底衬
+            card = tk.Frame(grid_host, bg="#FFFFFF", highlightbackground="#D4D8DF", highlightthickness=1, padx=4, pady=4, cursor="hand2")
+            card.grid(row=r_i, column=c_i, padx=8, pady=8, sticky="n")
             cell_frames[idx] = card
 
             try:
-                im = self._load_preview_pil(p)
-                im.thumbnail((thumb_w, thumb_h), Image.LANCZOS)
-                tk_im = ImageTk.PhotoImage(im)
+                tk_im = self._get_cached_thumb(p, thumb_w, thumb_h)
                 self._thumb_refs.append(tk_im)
-                img_lbl = tk.Label(card, image=tk_im, bg="#1C2026", width=thumb_w, height=thumb_h)
+                img_lbl = tk.Label(card, image=tk_im, bg="#FFFFFF", width=thumb_w, height=thumb_h)
             except Exception:
-                img_lbl = tk.Label(card, text="无法预览", bg="#1C2026", fg="#9AA2AF", width=16, height=6)
+                img_lbl = tk.Label(card, text="无法预览", bg="#F0F2F5", fg="#8A929E", width=16, height=6)
             img_lbl.pack()
 
             fm = exif_by_frame.get(idx)
@@ -1194,9 +1270,7 @@ class RollEaseDesktopApp(tk.Tk):
             holder = tk.Frame(strip_inner, bg="#009EFF" if is_cur else "#303642", padx=2 if is_cur else 1, pady=2 if is_cur else 1, cursor="hand2")
             holder.pack(side="left", padx=3)
             try:
-                ti = self._load_preview_pil(p)
-                ti.thumbnail((68, 46), Image.LANCZOS)
-                tk_ti = ImageTk.PhotoImage(ti)
+                tk_ti = self._get_cached_thumb(p, 68, 46)
                 self._filmstrip_refs.append(tk_ti)
                 tl = tk.Label(holder, image=tk_ti, bg="#101216", width=68, height=46)
             except Exception:
@@ -1421,7 +1495,7 @@ class RollEaseDesktopApp(tk.Tk):
         if preview["jpg_count"] == 0:
             messagebox.showinfo("提示", "当前目录下未找到可写入 EXIF 的 JPG 文件。")
             return
-        if preview["count_mismatch"]:
+        if preview["mismatch"]:
             messagebox.showwarning(
                 "帧数不匹配 · 已中止写入",
                 f"当前目录共有 {preview['jpg_count']} 张 JPG，但记录了 {preview['exif_entry_count']} 帧（最大帧号 #{preview['max_frame']}）。\n\n"
@@ -1429,9 +1503,11 @@ class RollEaseDesktopApp(tk.Tk):
             )
             return
         gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None)
+        sample_pairs = preview.get("sample") or []
+        sample_txt = "，".join(f"#{fno:02d} → {fname}" for fno, fname in sample_pairs) if sample_pairs else "（无）"
         ok = messagebox.askyesno(
             "写入前预览 · 确认批量写入 EXIF + GPS？",
-            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 帧）\n示例映射：#01 → {preview['sample_first_jpg']}\n\n是否继续？",
+            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 帧）\n示例映射：{sample_txt}\n\n是否继续？",
         )
         if not ok:
             return
@@ -1442,11 +1518,12 @@ class RollEaseDesktopApp(tk.Tk):
         p = filedialog.askopenfilename(title="选择手机端导出的 ExifTool CSV 文件", filetypes=[("CSV 文件", "*.csv")])
         if not p:
             return
-        rid = rec.get("id")
+        rid = self._record_remote_id(rec)
         if rid is None:
+            messagebox.showwarning("无法导入", "该卷缺少有效的记录编号，无法绑定帧级 EXIF。")
             return
         try:
-            entries = import_exif_csv_for_record(Path(p), int(rid))
+            entries = import_exif_csv_for_record(Path(p), rid)
             count = self.store.upsert_frame_exif_entries(entries)
             messagebox.showinfo("导入成功", f"已为本卷导入 {count} 帧 EXIF / GPS 元数据。")
             self._refresh_view()
@@ -1471,11 +1548,12 @@ class RollEaseDesktopApp(tk.Tk):
         p = filedialog.askopenfilename(title="选择 GPX 轨迹/航点文件", filetypes=[("GPX 轨迹文件", "*.gpx"), ("所有文件", "*.*")])
         if not p:
             return
-        rid = rec.get("id")
+        rid = self._record_remote_id(rec)
         if rid is None:
+            messagebox.showwarning("无法导入", "该卷缺少有效的记录编号，无法绑定 GPX 轨迹。")
             return
         try:
-            entries = import_gpx_for_record(Path(p), int(rid), total_frames=int(rec.get("totalFrames") or 36), camera=str(rec.get("camera") or ""))
+            entries = import_gpx_for_record(Path(p), rid, total_frames=int(rec.get("totalFrames") or 36), camera=str(rec.get("camera") or ""))
             count = self.store.upsert_frame_exif_entries(entries)
             messagebox.showinfo("导入成功", f"已从 GPX 为「{rec['filmName']}」导入 {count} 帧 GPS 坐标！")
             self._refresh_view()
@@ -1484,8 +1562,9 @@ class RollEaseDesktopApp(tk.Tk):
 
     def _edit_single_frame_gps_dialog(self, rec: dict, frame_no: int, fmeta: dict | None, on_saved=None):
         s = self.skin
-        rid = rec.get("id")
+        rid = self._record_remote_id(rec)
         if rid is None:
+            messagebox.showwarning("无法编辑", "该卷缺少有效的记录编号，无法保存单帧 GPS。")
             return
         dlg = tk.Toplevel(self)
         dlg.title(f"编辑第 #{frame_no:02d} 帧 GPS — {rec['filmName']}")
@@ -1533,8 +1612,9 @@ class RollEaseDesktopApp(tk.Tk):
 
     def _batch_set_gps_dialog(self, rec: dict):
         s = self.skin
-        rid = rec.get("id")
+        rid = self._record_remote_id(rec)
         if rid is None:
+            messagebox.showwarning("无法设置", "该卷缺少有效的记录编号，无法批量写入 GPS。")
             return
         total = int(rec.get("totalFrames") or 36)
         dlg = tk.Toplevel(self)
@@ -1695,13 +1775,6 @@ class RollEaseDesktopApp(tk.Tk):
             if cam.get("note"):
                 tk.Label(card, text=f"·  {cam['note']}", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left", padx=10)
 
-    def _append_lan_log(self, msg: str):
-        ts = datetime.datetime.now().strftime("%H:%M:%S")
-        self._lan_logs.append(f"[{ts}] {msg}")
-        self._lan_logs = self._lan_logs[-20:]
-        if self.current_tab == "sync":
-            self._switch_tab("sync")
-
     def _toggle_lan_sync(self):
         if self.lan_server.is_running:
             self.lan_server.stop()
@@ -1769,8 +1842,13 @@ class RollEaseDesktopApp(tk.Tk):
                 justify="left",
             ).pack(anchor="w", pady=(6, 0))
 
-        if self._lan_logs:
-            tk.Label(lan_card, text="\n".join(self._lan_logs[-4:]), font=("Consolas", 8), bg=s.surface_alt, fg=s.muted, justify="left", anchor="w", padx=10, pady=6).pack(fill="x", pady=(10, 0))
+        log_text = "\n".join(self._lan_logs[-4:]) if self._lan_logs else "等待手机扫码连接..."
+        self._lan_log_lbl = tk.Label(
+            lan_card, text=log_text, font=("Consolas", 8), bg=s.surface_alt, fg=s.muted,
+            justify="left", anchor="w", padx=10, pady=6,
+        )
+        if running or self._lan_logs:
+            self._lan_log_lbl.pack(fill="x", pady=(10, 0))
 
         wd_outer, card = make_picasa_card(wrap, s, padx=18, pady=14)
         wd_outer.pack(fill="x")
@@ -1788,21 +1866,27 @@ class RollEaseDesktopApp(tk.Tk):
             row.pack(fill="x", pady=3)
             tk.Label(row, text=label, width=26, anchor="w", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left")
             ent = tk.Entry(row, font=("Consolas", 9), bg=s.surface_alt, fg=s.text, insertbackground=s.text, show="*" if key == "wd_pass" else "")
-            ent.insert(0, self.store.get_setting(key, default))
+            raw_val = self.store.get_setting(key, default)
+            init_val = unprotect_secret(raw_val) if key == "wd_pass" else raw_val
+            ent.insert(0, init_val)
             ent.pack(side="left", fill="x", expand=True, ipady=3)
             if key == "album_root":
                 PicasaPillButton(row, text="选择目录", height=25, radius=6, parent_bg=s.surface, command=lambda e=ent: self._pick_dir_into(e)).pack(side="left", padx=(6, 0))
             entries[key] = ent
 
-        def _save_cfg():
+        def _save_cfg(silent: bool = False):
             for k, e in entries.items():
-                self.store.set_setting(k, e.get().strip())
-            messagebox.showinfo("已保存", "WebDAV 与成片总目录配置已保存。")
+                val = e.get().strip()
+                if k == "wd_pass":
+                    val = protect_secret(val) if val else ""
+                self.store.set_setting(k, val)
+            if not silent:
+                messagebox.showinfo("已保存", "WebDAV（密码已使用本机 DPAPI 加密）与成片总目录配置已保存。")
 
         btn_row = tk.Frame(card, bg=s.surface)
         btn_row.pack(fill="x", pady=(12, 0))
-        PicasaPillButton(btn_row, text="保存配置", height=28, radius=7, parent_bg=s.surface, command=_save_cfg).pack(side="left")
-        PicasaPillButton(btn_row, text="WebDAV 双向合并", variant="blue", height=28, radius=7, parent_bg=s.surface, command=lambda: (_save_cfg(), self._sync_webdav())).pack(side="left", padx=8)
+        PicasaPillButton(btn_row, text="保存配置", height=28, radius=7, parent_bg=s.surface, command=lambda: _save_cfg(False)).pack(side="left")
+        PicasaPillButton(btn_row, text="WebDAV 双向合并", variant="blue", height=28, radius=7, parent_bg=s.surface, command=lambda: (_save_cfg(True), self._sync_webdav())).pack(side="left", padx=8)
         PicasaPillButton(btn_row, text="导出本地 JSON", height=28, radius=7, parent_bg=s.surface, command=self._export_json_file).pack(side="right")
 
     def _pick_dir_into(self, entry: tk.Entry):
@@ -1818,7 +1902,10 @@ class RollEaseDesktopApp(tk.Tk):
         try:
             data = json.loads(Path(p).read_text(encoding="utf-8"))
             summary = self.store.merge_v4_dict(data)
-            messagebox.showinfo("合并导入成功", f"已无损合并（按 syncId Last-Write-Wins）：\n胶卷 {summary['films']} 卷 · 相机 {summary['cameras']} 台 · 装拍 {summary['records']} 条 · EXIF/GPS {summary['frameExifLogs']} 帧")
+            messagebox.showinfo(
+                "合并导入成功",
+                f"已无损合并（按 syncId Last-Write-Wins）：\n胶卷 {summary['in_stock']} 卷 · 相机 {summary['cameras']} 台 · 装拍 {summary['records']} 条 · EXIF/GPS {summary['exif_frames']} 帧",
+            )
             self._refresh_view()
         except Exception as e:
             messagebox.showerror("导入失败", str(e))
@@ -1831,26 +1918,21 @@ class RollEaseDesktopApp(tk.Tk):
         messagebox.showinfo("导出成功", f"已导出完整 Sync v4 备份至：\n{p}")
 
     def _sync_webdav(self):
-        import requests
         url = self.store.get_setting("wd_url", "").rstrip("/")
         user = self.store.get_setting("wd_user", "")
-        pwd = self.store.get_setting("wd_pass", "")
+        pwd = unprotect_secret(self.store.get_setting("wd_pass", ""))
         rel = self.store.get_setting("wd_path", "FilmStock/backup.json").lstrip("/")
         if not url or not user or not pwd:
             messagebox.showwarning("配置不完整", "请先填写 WebDAV 地址、账号与应用密码。")
             return
-        target = f"{url}/{rel}"
         try:
-            r_get = requests.get(target, auth=(user, pwd), timeout=15)
-            if r_get.status_code == 200 and r_get.text.strip():
-                self.store.merge_v4_dict(json.loads(r_get.text))
-            merged = self.store.build_v4_json_dict()
-            r_put = requests.put(target, data=json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8"), auth=(user, pwd), headers={"Content-Type": "application/json; charset=utf-8"}, timeout=15)
-            if r_put.status_code in (200, 201, 204):
-                messagebox.showinfo("WebDAV 双向合并成功", f"已完成云端拉取合并并上传最新 Sync v4：\n{target}")
-                self._refresh_view()
-            else:
-                messagebox.showerror("上传失败", f"WebDAV 返回状态码 {r_put.status_code}")
+            res = self.store.webdav_bidirectional_sync(url, user, pwd, rel)
+            messagebox.showinfo(
+                "WebDAV 双向合并成功",
+                f"已完成云端拉取合并并上传最新 Sync v4：\n{url}/{rel}\n"
+                f"在库胶卷 {res['in_stock']} 卷 · 装拍记录 {res['records']} 条 · 相机 {res['cameras']} 台",
+            )
+            self._refresh_view()
         except Exception as e:
             messagebox.showerror("WebDAV 同步失败", str(e))
 

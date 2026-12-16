@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RollEase Desktop V0.7.31 自动化回归测试（Sync v4 + 原子 EXIF/GPS 写入 + 错位拦截 + 异常跳过 + 并发 LAN 同步 + PIN 防爆破）。"""
+"""RollEase Desktop 自动化回归测试（Sync v4 + 原子 EXIF/GPS 写入 + 错位拦截 + 异常跳过 + 并发 LAN 同步 + PIN 防爆破 + UI 契约回归）。"""
 from __future__ import annotations
 
 import concurrent.futures
@@ -188,8 +188,10 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
 
 
 def test_desktop_skins():
+    import re
+    from version import APP_VERSION as VER_SINGLE
     from sync_store import APP_VERSION, classify_roll_bucket, extract_frame_shooting_specs
-    assert APP_VERSION == "V0.1.6"
+    assert APP_VERSION == VER_SINGLE and re.match(r"^V\d+\.\d+\.\d+$", APP_VERSION), APP_VERSION
     assert len(DESKTOP_SKINS) == 1
     assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
     assert classify_roll_bucket({"syncId": "local-abc", "albumRelPath": "E:/a"}) == "unsynced_album"
@@ -298,10 +300,78 @@ def test_gps_workbench_and_gpx_import():
             store.conn.close()
 
 
+def test_review_v017_contracts():
+    from app import RollEaseDesktopApp
+    from sync_store import protect_secret, unprotect_secret
+
+    # P1-9: DPAPI 加密 / 解密闭环
+    enc = protect_secret("my-secret-app-pass-123")
+    assert enc != "my-secret-app-pass-123" and enc.startswith("dpapi:"), enc
+    assert unprotect_secret(enc) == "my-secret-app-pass-123"
+    assert unprotect_secret("legacy-plain-pass") == "legacy-plain-pass"
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        store = DesktopStore(tmp / "contracts.db")
+        try:
+            # P0-3: merge_v4_dict 返回完整键
+            summary = store.merge_v4_dict({
+                "formatVersion": 4,
+                "cameras": [{"id": 1, "name": "Leica M6", "format": "135", "createdAtMillis": 1765000000000}],
+                "films": [{
+                    "id": 1, "name": "Kodak Gold 200", "format": "135",
+                    "storedDateMillis": 1765000000000, "expiryDateMillis": 1800000000000,
+                    "location": "冰箱", "addedAtMillis": 1765000000000, "status": 0,
+                }],
+                "loadRecords": [{
+                    "id": 88, "syncId": "roll-88", "filmName": "Kodak Gold 200",
+                    "camera": "Leica M6", "expiryDateMillis": 1800000000000,
+                    "loadedDateMillis": 1765600000000, "finished": True,
+                    "shotCount": 2, "totalFrames": 36, "updatedAtMillis": 1765605000000,
+                }],
+                "frameExifLogs": [
+                    {"recordId": 88, "frame": 1, "timestampMs": 1765600100000, "latitude": 35.0, "longitude": 135.0, "camera": "Leica M6"},
+                ],
+            })
+            assert summary["in_stock"] == 1 and summary["films"] == 1
+            assert summary["cameras"] == 1 and summary["records"] == 1
+            assert summary["exif_frames"] == 1 and summary["frameExifLogs"] == 1
+
+            # P0-1: get_load_records 返回 remoteId 而非 id，_record_remote_id 必须正确解析
+            rec = store.get_load_records()[0]
+            assert "id" not in rec and rec["remoteId"] == 88
+            assert RollEaseDesktopApp._record_remote_id(rec) == 88
+
+            # P0-2: preview_roll_exif_mapping 返回 mismatch 与 sample
+            pdir = tmp / "photos"
+            pdir.mkdir()
+            Image.new("RGB", (64, 48), (100, 110, 120)).save(pdir / "01.jpg", "JPEG")
+            prev = preview_roll_exif_mapping(pdir, store.get_frame_exif_for_record(rec))
+            assert "mismatch" in prev and prev["mismatch"] is False
+            assert prev["sample"] == [(1, "01.jpg")], prev
+
+            # P1-3: 桌面端修改或清除单帧 GPS 后，updatedAtMillis 递增，旧同步包不能覆写回来
+            store.set_frame_gps(88, 1, 31.2304, 121.4737, camera="Leica M6")
+            store.clear_frame_gps(88, 1)
+            # 模拟旧手机同步包（timestampMs 仍为旧时间）
+            store.merge_v4_dict({
+                "formatVersion": 4,
+                "cameras": [], "films": [], "loadRecords": [],
+                "frameExifLogs": [
+                    {"recordId": 88, "frame": 1, "timestampMs": 1765600100000, "latitude": 35.0, "longitude": 135.0, "camera": "Leica M6"},
+                ],
+            })
+            row1 = [e for e in store.get_frame_exif_for_record(rec) if e["frame"] == 1][0]
+            assert row1["latitude"] is None and row1["longitude"] is None, row1
+        finally:
+            store.conn.close()
+
+
 if __name__ == "__main__":
     test_desktop_skins()
     test_local_folder_import_and_phone_bind()
     test_gps_workbench_and_gpx_import()
     test_sync_v4_and_gps_exif()
     test_lan_sync_server_concurrency_and_pin_lockout()
-    print("RollEaseDesktop tests: ALL 5 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC) PASSED")
+    test_review_v017_contracts()
+    print("RollEaseDesktop tests: ALL 6 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, V0.1.7 CONTRACTS) PASSED")

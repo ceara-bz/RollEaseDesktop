@@ -22,14 +22,78 @@ from typing import Any
 import piexif
 import requests
 
-APP_VERSION = "V0.1.6"
+from version import APP_VERSION
+
 SYNC_FORMAT_VERSION = 4
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "rollease_desktop.db"
-FILM_ICON_DIR = Path(r"E:\DEEPSEEK\不焦虑\FilmStock\app\src\main\res\drawable-nodpi")
+_LOCAL_ICON_DIR = BASE_DIR / "assets" / "icons"
+_SIBLING_ICON_DIR = BASE_DIR.parent / "FilmStock" / "app" / "src" / "main" / "res" / "drawable-nodpi"
+FILM_ICON_DIR = _LOCAL_ICON_DIR if _LOCAL_ICON_DIR.exists() else _SIBLING_ICON_DIR
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+
+
+def protect_secret(plain: str) -> str:
+    """使用 Windows DPAPI（CryptProtectData）加密敏感密码；非 Windows 环境安全回退。"""
+    if not plain:
+        return ""
+    if plain.startswith("dpapi:"):
+        return plain
+    if os.name != "nt":
+        return plain
+    try:
+        import base64
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        raw = plain.encode("utf-8")
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        blob_in = DATA_BLOB(len(raw), buf)
+        blob_out = DATA_BLOB()
+        if ctypes.windll.crypt32.CryptProtectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+            try:
+                enc = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+                return "dpapi:" + base64.b64encode(enc).decode("ascii")
+            finally:
+                ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    except Exception:
+        pass
+    return plain
+
+
+def unprotect_secret(stored: str) -> str:
+    """解密 Windows DPAPI 密文；兼容旧版明文存储平滑迁移。"""
+    if not stored:
+        return ""
+    if not stored.startswith("dpapi:"):
+        return stored
+    if os.name != "nt":
+        return ""
+    try:
+        import base64
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        raw = base64.b64decode(stored[6:])
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        blob_in = DATA_BLOB(len(raw), buf)
+        blob_out = DATA_BLOB()
+        if ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+            try:
+                return ctypes.string_at(blob_out.pbData, blob_out.cbData).decode("utf-8")
+            finally:
+                ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    except Exception:
+        return ""
+    return ""
 
 
 def now_ms() -> int:
@@ -116,11 +180,12 @@ class DesktopStore:
                 longitude REAL,
                 camera TEXT NOT NULL DEFAULT '',
                 note TEXT,
+                updatedAtMillis INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (recordId, frame)
             );
             """
         )
-        # 兼容旧库平滑迁移：补充 filmFormat / remoteId 字段（幂等防并发重复加列）
+        # 兼容旧库平滑迁移：补充 filmFormat / remoteId / updatedAtMillis 字段（幂等防并发重复加列）
         existing_cols = {r["name"] for r in c.execute("PRAGMA table_info(load_records)").fetchall()}
         if "filmFormat" not in existing_cols:
             try:
@@ -130,6 +195,13 @@ class DesktopStore:
         if "remoteId" not in existing_cols:
             try:
                 c.execute("ALTER TABLE load_records ADD COLUMN remoteId INTEGER")
+            except sqlite3.OperationalError:
+                pass
+        exif_cols = {r["name"] for r in c.execute("PRAGMA table_info(frame_exif_logs)").fetchall()}
+        if "updatedAtMillis" not in exif_cols:
+            try:
+                c.execute("ALTER TABLE frame_exif_logs ADD COLUMN updatedAtMillis INTEGER NOT NULL DEFAULT 0")
+                c.execute("UPDATE frame_exif_logs SET updatedAtMillis = timestampMs WHERE updatedAtMillis = 0")
             except sqlite3.OperationalError:
                 pass
         self.conn.commit()
@@ -192,22 +264,25 @@ class DesktopStore:
             cam = (e.get("camera") or "").strip()
             note = (e.get("note") or "").strip() or None
             existing = cur.execute(
-                "SELECT timestampMs FROM frame_exif_logs WHERE recordId = ? AND frame = ?",
+                "SELECT timestampMs, updatedAtMillis FROM frame_exif_logs WHERE recordId = ? AND frame = ?",
                 (rid, frame),
             ).fetchone()
-            if existing is None or ts >= int(existing["timestampMs"]):
+            upd = int(e.get("updatedAtMillis") or ts or now_ms())
+            existing_ver = int(existing["updatedAtMillis"] or existing["timestampMs"] or 0) if existing else -1
+            if existing is None or upd >= existing_ver:
                 cur.execute(
                     """
-                    INSERT INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note)
-                    VALUES(?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note, updatedAtMillis)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(recordId, frame) DO UPDATE SET
                         timestampMs=excluded.timestampMs,
                         latitude=excluded.latitude,
                         longitude=excluded.longitude,
                         camera=excluded.camera,
-                        note=excluded.note
+                        note=excluded.note,
+                        updatedAtMillis=excluded.updatedAtMillis
                     """,
-                    (rid, frame, ts, lat, lon, cam, note),
+                    (rid, frame, ts, lat, lon, cam, note, upd),
                 )
                 changed += 1
         self.conn.commit()
@@ -234,16 +309,17 @@ class DesktopStore:
         final_note = note if note is not None else (row["note"] if row else None)
         cur.execute(
             """
-            INSERT INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note)
-            VALUES(?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note, updatedAtMillis)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(recordId, frame) DO UPDATE SET
                 timestampMs=excluded.timestampMs,
                 latitude=excluded.latitude,
                 longitude=excluded.longitude,
                 camera=CASE WHEN excluded.camera != '' THEN excluded.camera ELSE frame_exif_logs.camera END,
-                note=COALESCE(excluded.note, frame_exif_logs.note)
+                note=COALESCE(excluded.note, frame_exif_logs.note),
+                updatedAtMillis=excluded.updatedAtMillis
             """,
-            (int(record_id), int(frame), int(ts), float(latitude), float(longitude), cam, final_note),
+            (int(record_id), int(frame), int(ts), float(latitude), float(longitude), cam, final_note, now_ms()),
         )
         self.conn.commit()
 
@@ -266,10 +342,10 @@ class DesktopStore:
         return count
 
     def clear_frame_gps(self, record_id: int, frame: int) -> None:
-        """清除单帧 GPS 坐标（保留拍摄时间与备注）。"""
+        """清除单帧 GPS 坐标（保留拍摄时间与备注，并刷新 updatedAtMillis 防止同步回滚）。"""
         self.conn.execute(
-            "UPDATE frame_exif_logs SET latitude = NULL, longitude = NULL WHERE recordId = ? AND frame = ?",
-            (int(record_id), int(frame)),
+            "UPDATE frame_exif_logs SET latitude = NULL, longitude = NULL, updatedAtMillis = ? WHERE recordId = ? AND frame = ?",
+            (now_ms(), int(record_id), int(frame)),
         )
         self.conn.commit()
 
@@ -756,11 +832,17 @@ class DesktopStore:
         self.set_setting("favorites_json", json.dumps(sorted(local_favs | remote_favs), ensure_ascii=False))
         self.conn.commit()
 
+        in_stock_cnt = len(self.get_films(in_stock_only=True))
+        rec_cnt = len(self.get_load_records())
+        cam_cnt = len(self.get_cameras())
+        exif_cnt = len(self.get_all_frame_exif_logs())
         return {
-            "in_stock": len(self.get_films(in_stock_only=True)),
-            "records": len(self.get_load_records()),
-            "cameras": len(self.get_cameras()),
-            "exif_frames": len(self.get_all_frame_exif_logs()),
+            "in_stock": in_stock_cnt,
+            "films": in_stock_cnt,
+            "records": rec_cnt,
+            "cameras": cam_cnt,
+            "exif_frames": exif_cnt,
+            "frameExifLogs": exif_cnt,
         }
 
     def webdav_bidirectional_sync(self, server_url: str, username: str, password: str, remote_path: str) -> dict[str, int]:
