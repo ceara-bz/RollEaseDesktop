@@ -2451,24 +2451,29 @@ class RollEaseDesktopApp(tk.Tk):
         photos = list_roll_photos(album_dir) if album_dir else []
         frame_map, _ = parse_notes_by_frame(rec.get("shootNote"))
 
-        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=20, pady=12)
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=20, pady=10)
         hdr.pack(fill="x")
-        ic = self.assets.get_picasa_icon("gps", 36)
+        ic = self.assets.get_picasa_icon("gps", 32)
         if ic:
-            tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 12))
+            tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 10))
         col = tk.Frame(hdr, bg=s.bg)
         col.pack(side="left", fill="x", expand=True)
-        tk.Label(col, text=f"{rec['filmName']} — GPS 帧级坐标工作台", font=("Georgia", 13, "bold"), bg=s.bg, fg=s.text).pack(anchor="w")
-        tk.Label(col, text=f"相机：{rec['camera']}  ·  已标记 GPS：{gps_cnt} / {total_frames} 帧  ·  双击任意帧编辑或粘贴地图链接", font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="w")
-        PicasaPillButton(hdr, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=26, radius=6, parent_bg=s.bg).pack(side="right", padx=3)
-        PicasaPillButton(hdr, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=26, radius=6, parent_bg=s.bg).pack(side="right", padx=3)
+        tk.Label(col, text=f"{rec['filmName']} — GPS 轨迹地图与帧级坐标台", font=self._font(14, "bold", family="Georgia"), bg=s.bg, fg="#634B45").pack(anchor="w")
+        tk.Label(col, text=f"相机：{rec['camera']}  ·  已标记 GPS：{gps_cnt} / {total_frames} 帧  ·  单击表格定位地图 · 双击编辑 · 右键地图拾取坐标", font=self._font(8), bg=s.bg, fg=s.muted).pack(anchor="w")
+        PicasaPillButton(hdr, text="导出GPX", icon=self.assets.get_picasa_icon("export_gpx", 14), command=lambda: self._export_gpx_for_roll(rec, frame_exif), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="right", padx=3)
+        PicasaPillButton(hdr, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="right", padx=3)
+        PicasaPillButton(hdr, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="right", padx=3)
 
-        tbl_outer, tbl_box = make_picasa_card(self.stage_host, s, padx=6, pady=6)
-        tbl_outer.pack(fill="both", expand=True, padx=18, pady=(0, 14))
+        split = tk.PanedWindow(self.stage_host, orient="horizontal", bg="#E5E7EB", sashwidth=6, relief="flat")
+        split.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+
+        # 左半：36 帧 GPS 坐标表
+        tbl_outer, tbl_box = make_picasa_card(split, s, padx=6, pady=6)
+        split.add(tbl_outer, minsize=380, width=520)
 
         cols = ("frame", "photo", "lat", "lon", "time", "note")
         tree = ttk.Treeview(tbl_box, columns=cols, show="headings", style="RollEase.Treeview")
-        for cid, cname, cw in [("frame", "帧号", 62), ("photo", "对应成片文件", 170), ("lat", "纬度 (Lat)", 112), ("lon", "经度 (Lon)", 112), ("time", "拍摄时间", 140), ("note", "帧备注", 220)]:
+        for cid, cname, cw in [("frame", "帧号", 56), ("photo", "对应成片", 130), ("lat", "纬度", 92), ("lon", "经度", 92), ("time", "拍摄时间", 120), ("note", "备注", 140)]:
             tree.heading(cid, text=cname)
             tree.column(cid, width=cw, anchor="center" if cid in ("frame", "lat", "lon") else "w")
         vsb = PicasaScrollbar(tbl_box, command=tree.yview, width=15, parent_bg=s.surface)
@@ -2476,14 +2481,94 @@ class RollEaseDesktopApp(tk.Tk):
         tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
 
+        gps_points: list[tuple[int, float, float]] = []
         for fno in range(1, total_frames + 1):
             fm = exif_by_frame.get(fno)
-            photo_name = photos[fno - 1].name if fno <= len(photos) else "（未关联成片）"
-            lat_s = f"{float(fm['latitude']):.6f}" if (fm and fm.get("latitude") is not None) else "—"
-            lon_s = f"{float(fm['longitude']):.6f}" if (fm and fm.get("longitude") is not None) else "—"
-            ts_s = datetime.datetime.fromtimestamp(int(fm["timestampMs"]) / 1000.0).strftime("%Y-%m-%d %H:%M") if (fm and fm.get("timestampMs")) else "—"
+            photo_name = photos[fno - 1].name if fno <= len(photos) else "（未关联）"
+            has_coord = bool(fm and fm.get("latitude") is not None and fm.get("longitude") is not None)
+            if has_coord:
+                gps_points.append((fno, float(fm["latitude"]), float(fm["longitude"])))
+            lat_s = f"{float(fm['latitude']):.6f}" if has_coord else "—"
+            lon_s = f"{float(fm['longitude']):.6f}" if has_coord else "—"
+            ts_s = datetime.datetime.fromtimestamp(int(fm["timestampMs"]) / 1000.0).strftime("%m-%d %H:%M") if (fm and fm.get("timestampMs")) else "—"
             notes_txt = " ; ".join(([str(fm["note"])] if (fm and fm.get("note")) else []) + frame_map.get(fno, []))
             tree.insert("", "end", iid=str(fno), values=(f"#{fno:02d}", photo_name, lat_s, lon_s, ts_s, notes_txt))
+
+        # 右半：内置交互式地图（支持整卷拍摄轨迹连线、逐帧图钉、地图源切换、右键地图直接拾取坐标写入当前帧）
+        map_outer, map_box = make_picasa_card(split, s, padx=6, pady=6)
+        split.add(map_outer, minsize=380)
+
+        map_widget = None
+        map_bar = tk.Frame(map_box, bg=s.surface)
+        map_bar.pack(fill="x", pady=(0, 6))
+        tk.Label(map_bar, text="内置拍摄轨迹地图（滚轮缩放 · 右键拾取坐标）", font=self._font(8, "bold"), bg=s.surface, fg="#634B45").pack(side="left")
+
+        tile_sources = {
+            "osm": ("OSM", "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png"),
+            "gaode": ("高德", "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}"),
+            "sat": ("卫星", "https://mt0.google.com/vt/lyrs=s&hl=zh-CN&x={x}&y={y}&z={z}"),
+        }
+        cur_tile = [self.store.get_setting("map_tile_source", "osm")]
+        if cur_tile[0] not in tile_sources:
+            cur_tile[0] = "osm"
+
+        def _switch_tile(key_t: str):
+            cur_tile[0] = key_t
+            self.store.set_setting("map_tile_source", key_t)
+            if map_widget is not None:
+                map_widget.set_tile_server(tile_sources[key_t][1], max_zoom=19)
+
+        for tk_k, (tk_lbl, _) in tile_sources.items():
+            PicasaPillButton(
+                map_bar, text=tk_lbl, height=self._px(23), radius=5, font=self._font(8),
+                parent_bg=s.surface, command=lambda k=tk_k: _switch_tile(k),
+            ).pack(side="right", padx=2)
+
+        try:
+            import tkintermapview
+
+            map_widget = tkintermapview.TkinterMapView(map_box, corner_radius=4)
+            map_widget.pack(fill="both", expand=True)
+            map_widget.set_tile_server(tile_sources[cur_tile[0]][1], max_zoom=19)
+
+            if gps_points:
+                for fno, lat, lon in gps_points:
+                    map_widget.set_marker(lat, lon, text=f"#{fno:02d}")
+                if len(gps_points) >= 2:
+                    map_widget.set_path([(lat, lon) for _, lat, lon in gps_points], color="#25648B", width=3)
+                avg_lat = sum(p[1] for p in gps_points) / len(gps_points)
+                avg_lon = sum(p[2] for p in gps_points) / len(gps_points)
+                map_widget.set_position(avg_lat, avg_lon)
+                map_widget.set_zoom(13 if len(gps_points) > 1 else 15)
+            else:
+                map_widget.set_position(35.6762, 139.6503)
+                map_widget.set_zoom(5)
+
+            def _pick_coord_for_selected(coords):
+                lat, lon = float(coords[0]), float(coords[1])
+                rid = self._record_remote_id(rec)
+                if rid is None:
+                    return
+                fno = self.selected_frame_no or 1
+                self.store.set_frame_gps(rid, fno, lat, lon, camera=str(rec.get("camera") or ""))
+                self._refresh_view()
+
+            map_widget.add_right_click_menu_command(
+                label="将此坐标设为当前选中帧 GPS",
+                command=_pick_coord_for_selected,
+                pass_coords=True,
+            )
+            self._active_map_widget = map_widget
+        except Exception as exc:
+            self._active_map_widget = None
+            tk.Label(
+                map_box,
+                text=f"内置地图初始化失败（可点击底部「地图」在浏览器打开）：\n{exc}",
+                font=self._font(9),
+                bg=s.surface,
+                fg=s.muted,
+                justify="center",
+            ).pack(expand=True)
 
         def _edit_sel(_e=None):
             sel = tree.selection()
@@ -2497,8 +2582,13 @@ class RollEaseDesktopApp(tk.Tk):
             if sel:
                 fno = int(sel[0])
                 self.selected_frame_no = fno
+                fm = exif_by_frame.get(fno)
                 p = photos[fno - 1] if fno <= len(photos) else None
-                self._update_blue_bar_and_tray(rec, fno, p, exif_by_frame.get(fno), frame_map.get(fno, []))
+                self._update_blue_bar_and_tray(rec, fno, p, fm, frame_map.get(fno, []))
+                if map_widget is not None and fm and fm.get("latitude") is not None and fm.get("longitude") is not None:
+                    map_widget.set_position(float(fm["latitude"]), float(fm["longitude"]))
+                    if map_widget.zoom < 14:
+                        map_widget.set_zoom(15)
 
         tree.bind("<<TreeviewSelect>>", _on_sel)
         tree.bind("<Double-1>", _edit_sel)

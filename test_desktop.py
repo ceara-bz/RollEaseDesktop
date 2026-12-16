@@ -535,6 +535,15 @@ def test_ui_zoom_pan_and_zero_flash():
             win._set_ui_scale("small")
             win.update()
             assert win.ui_scale == "small"
+
+            # V0.2.8: GPS 坐标台内置交互式地图挂载验证
+            rec0 = win.store.get_load_records()[0]
+            rid0 = int(rec0["remoteId"])
+            win.store.set_frame_gps(rid0, 1, 35.6895, 139.6917, camera="Nikon F3")
+            win.store.set_frame_gps(rid0, 2, 35.6580, 139.7016, camera="Nikon F3")
+            win._switch_tab("gps")
+            win.update()
+            assert getattr(win, "_active_map_widget", None) is not None
             win.withdraw()
         finally:
             win._on_close()
