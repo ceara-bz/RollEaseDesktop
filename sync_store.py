@@ -22,7 +22,7 @@ from typing import Any
 import piexif
 import requests
 
-APP_VERSION = "V0.1.1"
+APP_VERSION = "V0.1.2"
 SYNC_FORMAT_VERSION = 4
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -799,6 +799,65 @@ def parse_notes_by_frame(shoot_note: str | None) -> tuple[dict[int, list[str]], 
 
 def _natural_sort_key(path: Path) -> list[Any]:
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", path.name)]
+
+
+def classify_roll_bucket(rec: dict[str, Any]) -> str:
+    """
+    将记录清晰划入三个互不混淆的分类：
+    - "matched"       : 胶卷相册（已匹配本地照片文件夹 + 手机拍摄信息）
+    - "unsynced_album": 未同步相册（仅导入了本地冲洗照片文件夹，尚未匹配手机拍摄信息）
+    - "unsynced_info" : 未同步信息（仅从手机同步了拍摄记录，尚未匹配本地照片文件夹）
+    """
+    sid = str(rec.get("syncId") or "")
+    has_folder = bool((rec.get("albumRelPath") or "").strip())
+    is_local_placeholder = sid.startswith("local-")
+    if has_folder and not is_local_placeholder:
+        return "matched"
+    if has_folder and is_local_placeholder:
+        return "unsynced_album"
+    return "unsynced_info"
+
+
+def extract_frame_shooting_specs(frame_notes: list[str], fmeta: dict[str, Any] | None) -> dict[str, str | None]:
+    """
+    仅在内存中解析单帧匹配的快门、光圈、镜头焦段、ISO、GPS 与笔记用于看图展示（绝不修改原图 EXIF）。
+    """
+    lines: list[str] = []
+    if fmeta and fmeta.get("note"):
+        lines.append(str(fmeta["note"]).strip())
+    lines.extend([x.strip() for x in (frame_notes or []) if x and x.strip()])
+    joined = " ".join(lines)
+
+    shutter = None
+    m_sf = _SHUTTER_FRAC_RE.search(joined)
+    if m_sf:
+        shutter = f"1/{m_sf.group(1)}s"
+    else:
+        m_ss = _SHUTTER_SEC_RE.search(joined)
+        if m_ss:
+            shutter = f"{m_ss.group(1)}s"
+
+    m_ap = _APERTURE_RE.search(joined)
+    aperture = f"f/{m_ap.group(1)}" if m_ap else None
+
+    m_foc = _FOCAL_RE.search(joined)
+    lens = f"{m_foc.group(1)}mm" if m_foc else None
+
+    m_iso = _ISO_RE.search(joined)
+    iso = f"ISO {m_iso.group(1)}" if m_iso else None
+
+    gps = None
+    if fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None:
+        gps = f"{float(fmeta['latitude']):.6f}, {float(fmeta['longitude']):.6f}"
+
+    return {
+        "shutter": shutter,
+        "aperture": aperture,
+        "lens": lens,
+        "iso": iso,
+        "gps": gps,
+        "note": " ; ".join(lines) if lines else None,
+    }
 
 
 def list_roll_photos(folder: Path) -> list[Path]:

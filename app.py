@@ -37,7 +37,9 @@ from sync_store import (
     DB_PATH,
     DesktopStore,
     FILM_ICON_DIR,
+    classify_roll_bucket,
     export_roll_gpx,
+    extract_frame_shooting_specs,
     import_exif_csv_for_record,
     import_gpx_for_record,
     list_roll_photos,
@@ -469,7 +471,10 @@ class RollEaseDesktopApp(tk.Tk):
 
         records = self.store.get_load_records()
         q = self._search_var.get().strip().lower()
-        filtered: list[tuple[dict, int]] = []
+        matched_list: list[tuple[dict, int]] = []
+        unsynced_albums: list[tuple[dict, int]] = []
+        unsynced_infos: list[tuple[dict, int]] = []
+
         for r in records:
             exifs = self.store.get_frame_exif_for_record(r)
             g_cnt = sum(1 for e in exifs if e.get("latitude") is not None and e.get("longitude") is not None)
@@ -479,41 +484,57 @@ class RollEaseDesktopApp(tk.Tk):
                 continue
             if q and q not in r["filmName"].lower() and q not in r["camera"].lower() and q not in (r.get("shootNote") or "").lower():
                 continue
-            filtered.append((r, g_cnt))
+            bucket = classify_roll_bucket(r)
+            if bucket == "matched":
+                matched_list.append((r, g_cnt))
+            elif bucket == "unsynced_album":
+                unsynced_albums.append((r, g_cnt))
+            else:
+                unsynced_infos.append((r, g_cnt))
 
-        # 圆润银白金属分组标题条 1：胶卷相册
-        PicasaSectionHeader(inner, text=f"▾  胶卷相册 ({len(filtered)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(0, 5))
+        def _render_roll_rows(items: list[tuple[dict, int]], icon_name: str, group_by_year: bool = False):
+            ic = self.assets.get_picasa_icon(icon_name, 22)
+            last_year = None
+            for r, g_cnt in items:
+                if group_by_year:
+                    yr = fmt_year(r.get("loadedDateMillis"))
+                    if yr != last_year:
+                        last_year = yr
+                        tk.Label(inner, text=yr, font=("Segoe UI", 9), bg=s.sidebar_bg, fg="#88909A", padx=6, pady=2, anchor="w").pack(fill="x")
+                is_sel = (self.current_tab == "albums" and r["syncId"] == self.selected_roll_id)
+                row_bg = sel_bg if is_sel else s.sidebar_bg
+                row_fg = "#FFFFFF" if is_sel else s.text
+                row = tk.Frame(inner, bg=row_bg, padx=8, pady=4, cursor="hand2")
+                row.pack(fill="x")
+                if ic:
+                    tk.Label(row, image=ic, bg=row_bg).pack(side="left", padx=(0, 6))
+                cnt_txt = f"({r.get('shotCount', 0)})"
+                gps_dot = " 📍" if g_cnt > 0 else ""
+                lbl = tk.Label(row, text=f"{r['filmName'][:14]} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
+                lbl.pack(side="left", fill="x", expand=True)
 
-        folder_ic = self.assets.get_picasa_icon("roll_folder", 22)
-        last_year = None
-        for r, g_cnt in filtered:
-            yr = fmt_year(r.get("loadedDateMillis"))
-            if yr != last_year:
-                last_year = yr
-                tk.Label(inner, text=yr, font=("Segoe UI", 9), bg=s.sidebar_bg, fg="#88909A", padx=6, pady=2, anchor="w").pack(fill="x")
+                def _pick(_e=None, sid=r["syncId"]):
+                    self.selected_roll_id = sid
+                    self.selected_frame_no = None
+                    self.selected_photo_path = None
+                    self._switch_tab("albums")
 
-            is_sel = (self.current_tab == "albums" and r["syncId"] == self.selected_roll_id)
-            row_bg = sel_bg if is_sel else s.sidebar_bg
-            row_fg = "#FFFFFF" if is_sel else s.text
-            row = tk.Frame(inner, bg=row_bg, padx=8, pady=4, cursor="hand2")
-            row.pack(fill="x")
-            if folder_ic:
-                tk.Label(row, image=folder_ic, bg=row_bg).pack(side="left", padx=(0, 6))
-            cnt_txt = f"({r.get('shotCount', 0)})"
-            gps_dot = " 📍" if g_cnt > 0 else ""
-            lbl = tk.Label(row, text=f"{r['filmName'][:14]} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
-            lbl.pack(side="left", fill="x", expand=True)
+                for w in (row, lbl):
+                    w.bind("<Button-1>", _pick)
 
-            def _pick(_e=None, sid=r["syncId"]):
-                self.selected_roll_id = sid
-                self.selected_frame_no = None
-                self.selected_photo_path = None
-                self._switch_tab("albums")
+        # 分组 1：胶卷相册（已完成「本地相册 + 手机拍摄信息」匹配）
+        PicasaSectionHeader(inner, text=f"▾  胶卷相册 ({len(matched_list)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(0, 4))
+        _render_roll_rows(matched_list, "roll_folder", group_by_year=True)
 
-            for w in (row, lbl):
-                w.bind("<Button-1>", _pick)
+        # 分组 2：未同步相册（仅导入本地冲洗照片文件夹，待匹配手机信息）
+        PicasaSectionHeader(inner, text=f"▾  未同步相册 ({len(unsynced_albums)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(10, 4))
+        _render_roll_rows(unsynced_albums, "roll_folder", group_by_year=False)
 
-        # 圆润银白金属分组标题条 2：暗房工具与同步
+        # 分组 3：未同步信息（仅从手机同步拍摄记录，待匹配本地相册）
+        PicasaSectionHeader(inner, text=f"▾  未同步信息 ({len(unsynced_infos)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(10, 4))
+        _render_roll_rows(unsynced_infos, "sync", group_by_year=False)
+
+        # 分组 4：暗房工具与同步
         PicasaSectionHeader(inner, text="▾  暗房工具与同步", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(12, 5))
 
         for tid, ic_name, title in [
@@ -579,27 +600,25 @@ class RollEaseDesktopApp(tk.Tk):
             self.tray_thumb_lbl.config(image="", text="🖼", bg="#E8EAEE")
 
         if rec and frame_no:
-            has_gps = bool(fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None)
-            gps_txt = f"📍 {float(fmeta['latitude']):.6f}, {float(fmeta['longitude']):.6f}" if has_gps else "无 GPS"
+            specs = extract_frame_shooting_specs(notes, fmeta)
+            spec_bits = [b for b in (specs["lens"], specs["aperture"], specs["shutter"], specs["iso"]) if b]
+            spec_str = " · ".join(spec_bits)
+            gps_txt = f"📍 {specs['gps']}" if specs["gps"] else "无 GPS"
             name_txt = path.name if path else f"第 #{frame_no:02d} 帧"
-            ts_txt = (
-                datetime.datetime.fromtimestamp(int(fmeta["timestampMs"]) / 1000.0).strftime("%Y/%m/%d %H:%M")
-                if (fmeta and fmeta.get("timestampMs"))
-                else fmt_date(rec.get("loadedDateMillis"))
-            )
-            bar_parts = [f"#{frame_no:02d} {name_txt}", ts_txt]
+            bar_parts = [f"#{frame_no:02d} {name_txt}"]
+            if spec_str:
+                bar_parts.append(f"⚙ {spec_str}")
             if res_txt:
                 bar_parts.append(res_txt)
-            if size_txt:
-                bar_parts.append(size_txt)
             bar_parts.append(gps_txt)
-            self.blue_cv.itemconfig(self.blue_text_id, text="      ".join(bar_parts))
+            bar_parts.append("（预览匹配 · 未写入EXIF）")
+            self.blue_cv.itemconfig(self.blue_text_id, text="    |    ".join(bar_parts))
 
-            note_line = notes[0][:18] if notes else (gps_txt if has_gps else "双击大图看详情")
-            self.tray_info_lbl.config(text=f"已选 #{frame_no:02d} · {name_txt[:14]}\n{note_line}", fg=s.text)
+            second_line = spec_str or (specs["note"][:20] if specs["note"] else gps_txt)
+            self.tray_info_lbl.config(text=f"#{frame_no:02d} · {name_txt[:14]}\n{second_line}", fg=s.text)
         else:
-            self.blue_cv.itemconfig(self.blue_text_id, text=f"RollEase Desktop {APP_VERSION} · 单击任意照片查看 EXIF 与 GPS 坐标，双击全屏看图")
-            self.tray_info_lbl.config(text="未选中照片\n单击缩略图预览", fg=s.muted)
+            self.blue_cv.itemconfig(self.blue_text_id, text=f"RollEase Desktop {APP_VERSION} · 单击照片按文件名顺序预览快门/镜头/笔记/GPS（不自动改写原图 EXIF）")
+            self.tray_info_lbl.config(text="照片托盘\n单击缩略图预览", fg=s.muted)
 
     def _edit_selected_tray_gps(self):
         rec = self._current_record()
@@ -691,23 +710,27 @@ class RollEaseDesktopApp(tk.Tk):
             parent_bg=s.bg,
         ).pack(anchor="e", pady=(3, 0))
 
-        # 标题正下方：一排圆润 Picasa 银白小方按钮
+        bucket = classify_roll_bucket(rec)
+        # 标题正下方：按当前分类（胶卷相册 / 未同步相册 / 未同步信息）呈现最顺手的操作按钮
         btn_strip = tk.Frame(hdr, bg=s.bg)
         btn_strip.pack(fill="x", pady=(10, 0))
-        PicasaPillButton(
-            btn_strip, text="▶ 灯箱看图",
-            command=lambda: self._open_photo_viewer(photos[0], 1, rec, frame_map, exif_by_frame.get(1)) if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
-            height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg,
-        ).pack(side="left", padx=(0, 4))
-        PicasaPillButton(btn_strip, text="匹配手机信息", icon=self.assets.get_picasa_icon("sync", 16), variant="blue", command=lambda: self._match_phone_roll_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
+        if bucket == "unsynced_album":
+            PicasaPillButton(btn_strip, text="匹配手机信息 → 归入胶卷相册", icon=self.assets.get_picasa_icon("sync", 16), variant="green", command=lambda: self._match_phone_roll_dialog(rec), height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=(0, 6))
+        elif bucket == "unsynced_info":
+            PicasaPillButton(btn_strip, text="匹配本地相册 → 归入胶卷相册", icon=self.assets.get_picasa_icon("roll_folder", 16), variant="green", command=lambda: self._match_local_album_dialog(rec), height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=(0, 6))
+        else:
+            PicasaPillButton(
+                btn_strip, text="▶ 灯箱看图",
+                command=lambda: self._open_photo_viewer(photos[0], 1, rec, frame_map, exif_by_frame.get(1)) if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
+                height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg,
+            ).pack(side="left", padx=(0, 4))
+            PicasaPillButton(btn_strip, text="手动写入 EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 16), variant="green", command=lambda: self._run_write_exif(rec, frame_exif), height=28, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=3)
+
         PicasaPillButton(btn_strip, text="编辑卷信息", command=lambda: self._edit_roll_meta_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
         PicasaPillButton(btn_strip, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 16), command=lambda: self._batch_set_gps_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
         PicasaPillButton(btn_strip, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 16), command=lambda: self._import_gpx_for_roll(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
-        PicasaPillButton(btn_strip, text="写EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 16), variant="green", command=lambda: self._run_write_exif(rec, frame_exif), height=28, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=3)
         if album_dir:
             PicasaPillButton(btn_strip, text="打开目录", command=lambda d=album_dir: os.startfile(str(d)), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="right")
-        else:
-            PicasaPillButton(btn_strip, text="关联本地目录", icon=self.assets.get_picasa_icon("roll_folder", 16), command=lambda: self._link_folder_for_roll(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="right")
 
         desc_txt = "  |  ".join(roll_notes) if roll_notes else (f"目录：{album_dir}" if album_dir else "尚未关联冲扫成片目录 — 点击上方「关联目录」")
         tk.Label(hdr, text=desc_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted, anchor="w").pack(fill="x", pady=(8, 0))
@@ -798,13 +821,30 @@ class RollEaseDesktopApp(tk.Tk):
         lbl.pack(expand=True, pady=12)
 
         notes = frame_map.get(frame_no, [])
-        footer_text = f"第 {frame_no} 张  |  {rec['filmName']}  |  {rec['camera']}"
-        has_gps = bool(fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None)
+        specs = extract_frame_shooting_specs(notes, fmeta)
+        has_gps = bool(specs["gps"])
+        spec_parts = [
+            f"第 #{frame_no:02d} 张（按文件名顺序匹配）",
+            f"🎞 {rec['filmName']}",
+            f"📷 {rec['camera']}",
+        ]
+        if specs["lens"]:
+            spec_parts.append(f"镜头 {specs['lens']}")
+        if specs["aperture"]:
+            spec_parts.append(f"光圈 {specs['aperture']}")
+        if specs["shutter"]:
+            spec_parts.append(f"快门 {specs['shutter']}")
+        if specs["iso"]:
+            spec_parts.append(specs["iso"])
+        footer_lines = ["  ·  ".join(spec_parts)]
+        line2 = []
         if has_gps:
-            footer_text += f"  |  📍 GPS: {fmeta['latitude']:.6f}, {fmeta['longitude']:.6f}"
-        if notes:
-            footer_text += "\n📝 笔记：" + " ; ".join(notes)
-        tk.Label(win, text=footer_text, font=("Microsoft YaHei UI", 10), bg="#181B20", fg="#F2F4F8", pady=6).pack()
+            line2.append(f"📍 GPS：{specs['gps']}")
+        if specs["note"]:
+            line2.append(f"📝 笔记：{specs['note']}")
+        line2.append("（仅预览展示，点击主界面「手动写入 EXIF+GPS」后才写入照片文件）")
+        footer_lines.append("    |    ".join(line2))
+        tk.Label(win, text="\n".join(footer_lines), font=("Microsoft YaHei UI", 10), bg="#181B20", fg="#F2F4F8", pady=8, wraplength=920).pack()
 
         act_bar = tk.Frame(win, bg="#181B20", pady=6)
         act_bar.pack()
@@ -878,10 +918,66 @@ class RollEaseDesktopApp(tk.Tk):
         PicasaPillButton(row, text="保存卷信息", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_save).pack(side="left")
         PicasaPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
 
+    def _match_local_album_dialog(self, phone_rec: dict):
+        """从「未同步信息」主动选择一个「未同步相册」（或直接浏览新文件夹）完成匹配，归入「胶卷相册」。"""
+        s = self.skin
+        all_recs = self.store.get_load_records()
+        local_candidates = [r for r in all_recs if classify_roll_bucket(r) == "unsynced_album"]
+        if not local_candidates:
+            self._link_folder_for_roll(phone_rec)
+            return
+
+        dlg = tk.Toplevel(self)
+        dlg.title(f"为「{phone_rec['filmName']}」匹配本地照片文件夹")
+        dlg.geometry("540x400")
+        dlg.configure(bg=s.bg)
+        dlg.transient(self)
+        dlg.grab_set()
+        apply_windows_glass(dlg)
+
+        outer, card = make_picasa_card(dlg, s, padx=14, pady=12)
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+        tk.Label(
+            card,
+            text=f"从「未同步相册」中选择与「{phone_rec['filmName']} · {phone_rec['camera']}」对应的本地文件夹（匹配后自动按文件名顺序对应每帧参数，不修改原图 EXIF）：",
+            font=("Microsoft YaHei UI", 9),
+            bg=s.surface,
+            fg=s.text,
+            wraplength=470,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+        cols = ("folder", "shots", "path")
+        tree = ttk.Treeview(card, columns=cols, show="headings", style="RollEase.Treeview", height=9)
+        for cid, cname, cw in [("folder", "文件夹名", 160), ("shots", "张数", 60), ("path", "本地路径", 250)]:
+            tree.heading(cid, text=cname)
+            tree.column(cid, width=cw, anchor="center" if cid == "shots" else "w")
+        for r in local_candidates:
+            tree.insert("", "end", iid=r["syncId"], values=(r["filmName"], r.get("shotCount", 0), r.get("albumRelPath") or ""))
+        tree.pack(fill="both", expand=True)
+
+        def _bind():
+            sel = tree.selection()
+            if not sel:
+                messagebox.showinfo("提示", "请先选中一个未同步相册。", parent=dlg)
+                return
+            local_sid = sel[0]
+            new_sid = self.store.bind_phone_roll_to_local_folder(local_sid, phone_rec["syncId"])
+            self.selected_roll_id = new_sid
+            dlg.destroy()
+            messagebox.showinfo("匹配成功", "已归入「胶卷相册」并按文件名顺序自动匹配逐帧快门/镜头/笔记/GPS（原图 EXIF 未改动，需手动点击写入）。")
+            self._refresh_view()
+
+        row = tk.Frame(card, bg=s.surface)
+        row.pack(fill="x", pady=(12, 0))
+        PicasaPillButton(row, text="确认归入胶卷相册", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_bind).pack(side="left")
+        PicasaPillButton(row, text="直接浏览其他文件夹...", variant="blue", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=lambda: (dlg.destroy(), self._link_folder_for_roll(phone_rec))).pack(side="left", padx=8)
+        PicasaPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+
     def _match_phone_roll_dialog(self, local_rec: dict):
         s = self.skin
         all_recs = self.store.get_load_records()
-        phone_candidates = [r for r in all_recs if r["syncId"] != local_rec["syncId"] and not str(r["syncId"]).startswith("local-")]
+        phone_candidates = [r for r in all_recs if classify_roll_bucket(r) == "unsynced_info"]
         if not phone_candidates:
             ok = messagebox.askyesno(
                 "尚未导入手机拍摄记录",

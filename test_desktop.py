@@ -188,10 +188,18 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
 
 
 def test_desktop_skins():
-    from sync_store import APP_VERSION
-    assert APP_VERSION == "V0.1.1"
+    from sync_store import APP_VERSION, classify_roll_bucket, extract_frame_shooting_specs
+    assert APP_VERSION == "V0.1.2"
     assert len(DESKTOP_SKINS) == 1
     assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
+    assert classify_roll_bucket({"syncId": "local-abc", "albumRelPath": "E:/a"}) == "unsynced_album"
+    assert classify_roll_bucket({"syncId": "phone-1", "albumRelPath": None}) == "unsynced_info"
+    assert classify_roll_bucket({"syncId": "phone-1", "albumRelPath": "E:/a"}) == "matched"
+    sp = extract_frame_shooting_specs(
+        ["50mm · f/2.8 · 1/250s · ISO400 夕阳逆光"],
+        {"latitude": 35.6762, "longitude": 139.6503},
+    )
+    assert sp["lens"] == "50mm" and sp["aperture"] == "f/2.8" and sp["shutter"] == "1/250s" and sp["iso"] == "ISO 400" and sp["gps"] == "35.676200, 139.650300"
 
 
 def test_local_folder_import_and_phone_bind():
