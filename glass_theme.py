@@ -62,6 +62,19 @@ DESKTOP_SKINS: dict[str, DesktopSkin] = {
 }
 
 
+def enable_windows_dpi_awareness() -> None:
+    """在创建 tk.Tk() 之前开启 Windows Per-Monitor 高分屏 DPI 感知，彻底根治字体发虚发糊。"""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
 def apply_windows_glass(window: tk.Misc, dark_mode: bool = False, frosted: bool = False) -> None:
     """为 Windows 10/11 启用浅色原生标题栏与现代圆角。"""
     if sys.platform != "win32":
@@ -217,8 +230,8 @@ class PicasaSectionHeader(tk.Canvas):
             bg_hex=parent_bg,
         )
         self.create_image(0, 0, anchor="nw", image=self._bg_im)
-        self.create_text(10, height // 2 + 1, anchor="w", text=text, font=("Microsoft YaHei UI", 8, "bold"), fill="#FFFFFF")
-        self.create_text(10, height // 2, anchor="w", text=text, font=("Microsoft YaHei UI", 8, "bold"), fill="#333840")
+        self.create_text(10, height // 2 + 1, anchor="w", text=text, font=("Microsoft YaHei UI", 9, "bold"), fill="#FFFFFF")
+        self.create_text(10, height // 2, anchor="w", text=text, font=("Microsoft YaHei UI", 9, "bold"), fill="#333840")
 
 
 class PicasaZoomSlider(tk.Canvas):
@@ -294,6 +307,73 @@ class PicasaZoomSlider(tk.Canvas):
         self.create_oval(tx - r, cy - r, tx + r, cy + r, fill=fill_col, outline=bd_col, width=1)
         # 顶部纯白玻璃高光点
         self.create_oval(tx - 3, cy - 5, tx + 3, cy - 1, fill="#FFFFFF", outline="")
+
+
+class PicasaScrollbar(tk.Canvas):
+    """Picasa 3 风格圆润细胶囊垂直滚动条（取代发灰直角的 Win98 滚动条）。"""
+
+    def __init__(self, parent: tk.Misc, command: Callable | None = None, width: int = 12, parent_bg: str = "#F5F5F5"):
+        super().__init__(parent, width=width, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
+        self._cmd = command
+        self._w_px = width
+        self._first = 0.0
+        self._last = 1.0
+        self._hover = False
+        self._drag_y: int | None = None
+        self._drag_first = 0.0
+
+        self.bind("<Configure>", lambda _e: self._redraw())
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_motion)
+        self.bind("<ButtonRelease-1>", lambda _e: setattr(self, "_drag_y", None))
+
+    def set(self, first: str | float, last: str | float):
+        self._first = max(0.0, min(1.0, float(first)))
+        self._last = max(self._first, min(1.0, float(last)))
+        self._redraw()
+
+    def _set_hover(self, state: bool):
+        self._hover = state
+        self._redraw()
+
+    def _on_press(self, event):
+        h = max(1, self.winfo_height())
+        span = max(0.08, self._last - self._first)
+        y0 = int(self._first * h)
+        y1 = int(min(h, (self._first + span) * h))
+        if y0 <= event.y <= y1:
+            self._drag_y = event.y
+            self._drag_first = self._first
+        else:
+            frac = max(0.0, min(1.0 - span, event.y / h - span / 2))
+            if self._cmd:
+                self._cmd("moveto", frac)
+
+    def _on_motion(self, event):
+        if self._drag_y is None or not self._cmd:
+            return
+        h = max(1, self.winfo_height())
+        dy = (event.y - self._drag_y) / h
+        span = max(0.08, self._last - self._first)
+        target = max(0.0, min(1.0 - span, self._drag_first + dy))
+        self._cmd("moveto", target)
+
+    def _redraw(self):
+        self.delete("all")
+        h = self.winfo_height()
+        w = self._w_px
+        if h < 16 or (self._last - self._first) >= 0.999:
+            return
+        pad = 3
+        track_h = max(1, h - pad * 2)
+        span = max(0.08, self._last - self._first)
+        y0 = pad + int(self._first * track_h)
+        y1 = min(h - pad, max(y0 + 26, pad + int((self._first + span) * track_h)))
+        cx = w // 2
+        col = "#93A2B6" if self._hover else "#C1C7D0"
+        self.create_line(cx, y0 + 4, cx, y1 - 4, fill=col, width=max(5, w - 5), capstyle="round")
 
 
 def make_picasa_card(parent: tk.Misc, skin: DesktopSkin = PICASA_SKIN, padx: int = 12, pady: int = 10) -> tuple[tk.Frame, tk.Frame]:
