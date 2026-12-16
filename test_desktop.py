@@ -380,6 +380,38 @@ def test_review_v017_contracts():
             p_skin = DESKTOP_SKINS["picasa_classic"]
             assert p_skin.bg == "#FFFFFF" and p_skin.sidebar_bg == "#F3F3F3"
             assert p_skin.accent == "#25648B" and p_skin.accent_soft == "#83A7BD"
+
+            # V0.2.6: 解绑跨端 LWW 同步（NULL 覆写）+ tombstone 软删除防复活
+            store.unbind_roll_folder("roll-88")
+            rec_unb = store.get_load_records()[0]
+            assert rec_unb["albumRelPath"] is None and int(rec_unb["albumUpdatedAtMillis"]) > 0
+            # 旧同步包带旧 albumRelPath 但 albumUpdatedAtMillis=0，不能把解绑覆盖回来
+            store.merge_v4_dict({
+                "formatVersion": 4, "cameras": [], "films": [],
+                "loadRecords": [{
+                    "id": 88, "syncId": "roll-88", "filmName": "Kodak Gold 200",
+                    "camera": "Leica M6", "expiryDateMillis": 1800000000000,
+                    "loadedDateMillis": 1765600000000, "finished": True,
+                    "shotCount": 2, "totalFrames": 36, "updatedAtMillis": 1765605000000,
+                    "albumRelPath": "E:/stale/folder", "albumUpdatedAtMillis": 0,
+                }],
+            })
+            assert store.get_load_records()[0]["albumRelPath"] is None
+
+            # 软删除后，旧同步包不能让该卷“复活”
+            store.delete_roll_record("roll-88")
+            assert len(store.get_load_records()) == 0
+            assert len(store.get_load_records(include_deleted=True)) == 1
+            store.merge_v4_dict({
+                "formatVersion": 4, "cameras": [], "films": [],
+                "loadRecords": [{
+                    "id": 88, "syncId": "roll-88", "filmName": "Kodak Gold 200",
+                    "camera": "Leica M6", "expiryDateMillis": 1800000000000,
+                    "loadedDateMillis": 1765600000000, "finished": True,
+                    "shotCount": 2, "totalFrames": 36, "updatedAtMillis": 1765605000000,
+                }],
+            })
+            assert len(store.get_load_records()) == 0, "Soft-deleted roll must not resurrect on older sync!"
         finally:
             store.conn.close()
 

@@ -164,7 +164,9 @@ class DesktopStore:
                 updatedAtMillis INTEGER NOT NULL,
                 albumRelPath TEXT,
                 filmFormat TEXT,
-                remoteId INTEGER
+                remoteId INTEGER,
+                deletedAtMillis INTEGER NOT NULL DEFAULT 0,
+                albumUpdatedAtMillis INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS kv_settings (
@@ -195,6 +197,16 @@ class DesktopStore:
         if "remoteId" not in existing_cols:
             try:
                 c.execute("ALTER TABLE load_records ADD COLUMN remoteId INTEGER")
+            except sqlite3.OperationalError:
+                pass
+        if "deletedAtMillis" not in existing_cols:
+            try:
+                c.execute("ALTER TABLE load_records ADD COLUMN deletedAtMillis INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+        if "albumUpdatedAtMillis" not in existing_cols:
+            try:
+                c.execute("ALTER TABLE load_records ADD COLUMN albumUpdatedAtMillis INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
                 pass
         exif_cols = {r["name"] for r in c.execute("PRAGMA table_info(frame_exif_logs)").fetchall()}
@@ -228,10 +240,12 @@ class DesktopStore:
         rows = self.conn.execute("SELECT * FROM cameras ORDER BY createdAtMillis DESC").fetchall()
         return [dict(r) for r in rows]
 
-    def get_load_records(self) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT * FROM load_records ORDER BY COALESCE(finishedDateMillis, loadedDateMillis) DESC"
-        ).fetchall()
+    def get_load_records(self, include_deleted: bool = False) -> list[dict[str, Any]]:
+        if include_deleted:
+            sql = "SELECT * FROM load_records ORDER BY COALESCE(finishedDateMillis, loadedDateMillis) DESC"
+        else:
+            sql = "SELECT * FROM load_records WHERE COALESCE(deletedAtMillis, 0) = 0 ORDER BY COALESCE(finishedDateMillis, loadedDateMillis) DESC"
+        rows = self.conn.execute(sql).fetchall()
         return [dict(r) for r in rows]
 
     def get_all_frame_exif_logs(self) -> list[dict[str, Any]]:
@@ -349,11 +363,11 @@ class DesktopStore:
         )
         self.conn.commit()
 
-    def set_record_album_path(self, sync_id: str, rel_or_abs_path: str):
+    def set_record_album_path(self, sync_id: str, rel_or_abs_path: str | None):
         ts = now_ms()
         self.conn.execute(
-            "UPDATE load_records SET albumRelPath = ?, updatedAtMillis = ? WHERE syncId = ?",
-            (rel_or_abs_path, ts, sync_id),
+            "UPDATE load_records SET albumRelPath = ?, albumUpdatedAtMillis = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (rel_or_abs_path, ts, ts, sync_id),
         )
         self.conn.commit()
 
@@ -476,8 +490,8 @@ class DesktopStore:
         album_path = local_row["albumRelPath"]
         ts = now_ms()
         cur.execute(
-            "UPDATE load_records SET albumRelPath = ?, updatedAtMillis = ? WHERE syncId = ?",
-            (album_path, ts, phone_sync_id),
+            "UPDATE load_records SET albumRelPath = ?, albumUpdatedAtMillis = ?, updatedAtMillis = ?, deletedAtMillis = 0 WHERE syncId = ?",
+            (album_path, ts, ts, phone_sync_id),
         )
         # 如果本地占位卷里已经手动录过帧级 GPS，也一并迁到手机卷（不覆盖手机已有帧）
         local_rid = local_row["remoteId"]
@@ -500,21 +514,29 @@ class DesktopStore:
         return phone_sync_id
 
     def unbind_roll_folder(self, sync_id: str) -> None:
-        """解除某卷手机拍摄记录与本地文件夹的绑定（退回「未同步信息」，不删硬盘原图）。"""
+        """解除某卷手机拍摄记录与本地文件夹的绑定（写 albumUpdatedAtMillis 供跨端 LWW 同步，不删硬盘原图）。"""
         ts = now_ms()
         self.conn.execute(
-            "UPDATE load_records SET albumRelPath = NULL, updatedAtMillis = ? WHERE syncId = ?",
-            (ts, sync_id),
+            "UPDATE load_records SET albumRelPath = NULL, albumUpdatedAtMillis = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (ts, ts, sync_id),
         )
         self.conn.commit()
 
     def delete_roll_record(self, sync_id: str) -> None:
-        """从桌面端相册库移除该卷记录及关联帧级 EXIF 缓存（绝不删除硬盘上的任何原图文件）。"""
+        """软删除（tombstone）该卷记录并写入 deletedAtMillis，跨端同步时不会复活；绝不删除硬盘原图。"""
+        ts = now_ms()
         cur = self.conn.cursor()
         row = cur.execute("SELECT remoteId FROM load_records WHERE syncId = ?", (sync_id,)).fetchone()
         if row and row["remoteId"] is not None:
             cur.execute("DELETE FROM frame_exif_logs WHERE recordId = ?", (row["remoteId"],))
-        cur.execute("DELETE FROM load_records WHERE syncId = ?", (sync_id,))
+        if sync_id.startswith("local-"):
+            # 纯本地未同步占位卷直接物理清理即可
+            cur.execute("DELETE FROM load_records WHERE syncId = ?", (sync_id,))
+        else:
+            cur.execute(
+                "UPDATE load_records SET deletedAtMillis = ?, updatedAtMillis = ?, albumRelPath = NULL, albumUpdatedAtMillis = ? WHERE syncId = ?",
+                (ts, ts, ts, sync_id),
+            )
         self.conn.commit()
 
     # ---------------- 星标精选 & 非破坏性预览旋转（纯本地元数据，不改原图） ----------------
@@ -582,7 +604,7 @@ class DesktopStore:
     def build_v4_json_dict(self) -> dict[str, Any]:
         films = self.get_films(in_stock_only=False)
         cameras = self.get_cameras()
-        records = self.get_load_records()
+        records = self.get_load_records(include_deleted=True)
         favs = json.loads(self.get_setting("favorites_json", "[]") or "[]")
         return {
             "formatVersion": SYNC_FORMAT_VERSION,
@@ -649,6 +671,8 @@ class DesktopStore:
                     "syncId": r["syncId"],
                     "updatedAtMillis": r["updatedAtMillis"],
                     "albumRelPath": r["albumRelPath"],
+                    "albumUpdatedAtMillis": int(r.get("albumUpdatedAtMillis") or 0),
+                    "deletedAtMillis": int(r.get("deletedAtMillis") or 0),
                     "filmFormat": r.get("filmFormat"),
                 }
                 for idx, r in enumerate(records)
@@ -735,9 +759,12 @@ class DesktopStore:
             finished = 1 if r.get("finished") else 0
             stage = int(r.get("stage", 2 if finished else 0))
             existing = cur.execute(
-                "SELECT updatedAtMillis, albumRelPath FROM load_records WHERE syncId = ?", (sid,)
+                "SELECT updatedAtMillis, albumRelPath, albumUpdatedAtMillis, deletedAtMillis FROM load_records WHERE syncId = ?",
+                (sid,),
             ).fetchone()
             remote_album = r.get("albumRelPath")
+            remote_album_ts = int(r.get("albumUpdatedAtMillis") or 0)
+            remote_deleted = int(r.get("deletedAtMillis") or 0)
             remote_id = r.get("id")
             film_format = r.get("filmFormat")
             if existing is None:
@@ -747,8 +774,9 @@ class DesktopStore:
                         syncId, filmId, filmName, expiryDateMillis, loadedDateMillis, camera,
                         finished, finishedDateMillis, createdAtMillis, stage, labName,
                         sentToLabDateMillis, processType, developCost, shotCount, totalFrames,
-                        pushPull, shootNote, filmPrice, updatedAtMillis, albumRelPath, filmFormat, remoteId
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        pushPull, shootNote, filmPrice, updatedAtMillis, albumRelPath, filmFormat,
+                        remoteId, deletedAtMillis, albumUpdatedAtMillis
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         sid,
@@ -770,55 +798,85 @@ class DesktopStore:
                         r.get("pushPull"),
                         r.get("shootNote"),
                         r.get("filmPrice"),
-                        upd,
+                        max(upd, remote_deleted),
                         remote_album,
                         film_format,
                         int(remote_id) if remote_id is not None else None,
+                        remote_deleted,
+                        remote_album_ts,
                     ),
                 )
-            elif upd >= existing["updatedAtMillis"]:
-                merged_album = remote_album or existing["albumRelPath"]
-                cur.execute(
-                    """
-                    UPDATE load_records SET
-                        filmName=?, expiryDateMillis=?, loadedDateMillis=?, camera=?,
-                        finished=?, finishedDateMillis=?, stage=?, labName=?,
-                        sentToLabDateMillis=?, processType=?, developCost=?,
-                        shotCount=?, totalFrames=?, pushPull=?, shootNote=?,
-                        filmPrice=?, updatedAtMillis=?, albumRelPath=?,
-                        filmFormat=COALESCE(?, filmFormat),
-                        remoteId=COALESCE(?, remoteId)
-                    WHERE syncId=?
-                    """,
-                    (
-                        r["filmName"],
-                        int(r["expiryDateMillis"]),
-                        int(r["loadedDateMillis"]),
-                        r.get("camera") or "",
-                        finished,
-                        r.get("finishedDateMillis"),
-                        stage,
-                        r.get("labName"),
-                        r.get("sentToLabDateMillis"),
-                        r.get("processType"),
-                        r.get("developCost"),
-                        int(r.get("shotCount") or 0),
-                        int(r.get("totalFrames") or 36),
-                        r.get("pushPull"),
-                        r.get("shootNote"),
-                        r.get("filmPrice"),
-                        upd,
-                        merged_album,
-                        film_format,
-                        int(remote_id) if remote_id is not None else None,
-                        sid,
-                    ),
-                )
-            elif not existing["albumRelPath"] and remote_album:
-                cur.execute(
-                    "UPDATE load_records SET albumRelPath=? WHERE syncId=?",
-                    (remote_album, sid),
-                )
+            else:
+                ex_upd = int(existing["updatedAtMillis"] or 0)
+                ex_del = int(existing["deletedAtMillis"] or 0)
+                ex_alb = existing["albumRelPath"]
+                ex_alb_ts = int(existing["albumUpdatedAtMillis"] or 0)
+
+                # 1. Tombstone 软删除 LWW：若本地已删且删除时间不早于远端更新时间，绝不复活
+                if ex_del > 0 and ex_del >= max(upd, remote_deleted):
+                    continue
+                if remote_deleted > 0 and remote_deleted >= max(ex_upd, ex_del):
+                    cur.execute(
+                        "UPDATE load_records SET deletedAtMillis=?, updatedAtMillis=?, albumRelPath=NULL, albumUpdatedAtMillis=? WHERE syncId=?",
+                        (remote_deleted, max(upd, remote_deleted), max(ex_alb_ts, remote_album_ts, remote_deleted), sid),
+                    )
+                    continue
+
+                # 2. albumRelPath 显式版本 LWW：支持跨端解绑（NULL 覆写）并向下兼容旧版（双方 ts=0）
+                if remote_album_ts > ex_alb_ts:
+                    merged_album = remote_album
+                    merged_alb_ts = remote_album_ts
+                elif ex_alb_ts > remote_album_ts:
+                    merged_album = ex_alb
+                    merged_alb_ts = ex_alb_ts
+                else:
+                    merged_album = remote_album or ex_alb
+                    merged_alb_ts = ex_alb_ts
+
+                if upd >= ex_upd:
+                    cur.execute(
+                        """
+                        UPDATE load_records SET
+                            filmName=?, expiryDateMillis=?, loadedDateMillis=?, camera=?,
+                            finished=?, finishedDateMillis=?, stage=?, labName=?,
+                            sentToLabDateMillis=?, processType=?, developCost=?,
+                            shotCount=?, totalFrames=?, pushPull=?, shootNote=?,
+                            filmPrice=?, updatedAtMillis=?, albumRelPath=?, albumUpdatedAtMillis=?,
+                            deletedAtMillis=0,
+                            filmFormat=COALESCE(?, filmFormat),
+                            remoteId=COALESCE(?, remoteId)
+                        WHERE syncId=?
+                        """,
+                        (
+                            r["filmName"],
+                            int(r["expiryDateMillis"]),
+                            int(r["loadedDateMillis"]),
+                            r.get("camera") or "",
+                            finished,
+                            r.get("finishedDateMillis"),
+                            stage,
+                            r.get("labName"),
+                            r.get("sentToLabDateMillis"),
+                            r.get("processType"),
+                            r.get("developCost"),
+                            int(r.get("shotCount") or 0),
+                            int(r.get("totalFrames") or 36),
+                            r.get("pushPull"),
+                            r.get("shootNote"),
+                            r.get("filmPrice"),
+                            upd,
+                            merged_album,
+                            merged_alb_ts,
+                            film_format,
+                            int(remote_id) if remote_id is not None else None,
+                            sid,
+                        ),
+                    )
+                elif merged_album != ex_alb or merged_alb_ts != ex_alb_ts:
+                    cur.execute(
+                        "UPDATE load_records SET albumRelPath=?, albumUpdatedAtMillis=? WHERE syncId=?",
+                        (merged_album, merged_alb_ts, sid),
+                    )
 
         # 4. Frame EXIF / GPS Logs（Schema v2 / Backup v4，向下兼容无此字段的 v3 备份）
         raw_exif = data.get("frameExifLogs") or []
