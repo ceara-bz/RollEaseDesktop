@@ -43,18 +43,18 @@ PICASA_SKIN = DesktopSkin(
     id="picasa_classic",
     title="Picasa 3 · 经典银白相册",
     is_dark=False,
-    bg="#EFEFEF",
+    bg="#FFFFFF",               # 官方 Picasa3 实机库画布纯白底
     sidebar_bg="#F3F3F3",       # 官方 Picasa3 constants.ui: alist_bgcolor=0xFFF3F3F3
-    chrome_bg="#ECEDF0",
+    chrome_bg="#ECEEEF",
     surface="#FFFFFF",
-    surface_alt="#E5E7EB",
-    border="#BDC3CC",
+    surface_alt="#F4F5F7",
+    border="#C4C9D1",
     specular="#FFFFFF",
     text="#22262C",
     muted="#646C78",
     accent="#25648B",           # 官方 Picasa3 constants.ui: alist_selcolor_win=0xFF25648B
     accent_text="#FFFFFF",
-    accent_soft="#DCEAF9",
+    accent_soft="#83A7BD",      # 官方 Picasa3 constants.ui: alist_hicolor_win=0xFF83A7BD
     led="#37A854",
 )
 
@@ -76,8 +76,8 @@ def enable_windows_dpi_awareness() -> None:
             pass
 
 
-def apply_windows_glass(window: tk.Misc, dark_mode: bool = False, frosted: bool = False) -> None:
-    """为 Windows 10/11 启用浅色原生标题栏与现代圆角。"""
+def apply_windows_glass(window: tk.Misc, dark_mode: bool = False) -> None:
+    """为 Windows 10/11 启用原生浅色/深色标题栏与现代圆角。"""
     if sys.platform != "win32":
         return
     try:
@@ -101,6 +101,9 @@ def _lerp(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple
     )
 
 
+_PILL_IMAGE_CACHE: dict[tuple, ImageTk.PhotoImage] = {}
+
+
 def _render_rounded_pill(
     w: int,
     h: int,
@@ -111,7 +114,11 @@ def _render_rounded_pill(
     inner_rgb: tuple[int, int, int] = (255, 255, 255),
     bg_hex: str = "#ECEDF0",
 ) -> ImageTk.PhotoImage:
-    """2× 超采样抗锯齿渲染 Picasa 3 标志性圆润银白渐变压纹胶囊。"""
+    """2× 超采样抗锯齿渲染 Picasa 3 标志性圆润银白渐变压纹胶囊（带全局渲染缓存）。"""
+    cache_key = (w, h, radius, top_rgb, bot_rgb, border_rgb, inner_rgb, bg_hex)
+    cached = _PILL_IMAGE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     s = 2
     W, H, R = max(24, w * s), max(16, h * s), radius * s
     bg_rgb = tuple(int(bg_hex.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
@@ -136,7 +143,11 @@ def _render_rounded_pill(
     bd.rounded_rectangle([3, 3, W - 4, H - 4], radius=max(2, R - 2), outline=(*inner_rgb, 210), width=2)
 
     out = base.resize((w, h), Image.Resampling.LANCZOS).convert("RGB")
-    return ImageTk.PhotoImage(out)
+    tk_im = ImageTk.PhotoImage(out)
+    if len(_PILL_IMAGE_CACHE) > 256:
+        _PILL_IMAGE_CACHE.clear()
+    _PILL_IMAGE_CACHE[cache_key] = tk_im
+    return tk_im
 
 
 class PicasaPillButton(tk.Canvas):
@@ -229,10 +240,10 @@ class PicasaSectionHeader(tk.Canvas):
         text: str,
         collapsed: bool = False,
         on_toggle: Callable[[], None] | None = None,
-        width: int = 258,
-        height: int = 28,
+        width: int = 212,
+        height: int = 25,
     ):
-        super().__init__(parent, width=width, height=height, bg="#E6E7EA", highlightthickness=0, bd=0, cursor="hand2")
+        super().__init__(parent, width=width, height=height, bg="#EBECEF", highlightthickness=0, bd=0, cursor="hand2")
         self._text = text
         self._collapsed = collapsed
         self._on_toggle = on_toggle
@@ -259,32 +270,29 @@ class PicasaSectionHeader(tk.Canvas):
     def _redraw(self):
         self.delete("all")
         w, h = max(80, self._w_px), self._h_px
-        top_c = (248, 250, 252) if self._hover else (244, 245, 247)
-        bot_c = (228, 232, 238) if self._hover else (221, 222, 226)
+        top_c = (247, 249, 251) if self._hover else (243, 244, 246)
+        bot_c = (234, 238, 243) if self._hover else (231, 233, 236)
         im = Image.new("RGB", (w, h), top_c)
         d = ImageDraw.Draw(im)
         for y in range(h):
             col = _lerp(top_c, bot_c, y / max(1, h - 1))
             d.line([(0, y), (w, y)], fill=col)
-        # 顶缘 1px 暗线 + 次行 1px 纯白内高光 + 底缘 1px 银灰锚线（相邻栏无缝拼接）
-        d.line([(0, 0), (w, 0)], fill=(182, 186, 194))
-        d.line([(0, 1), (w, 1)], fill=(255, 255, 255))
-        d.line([(0, h - 1), (w, h - 1)], fill=(168, 172, 180))
+        d.line([(0, 0), (w, 0)], fill=(208, 211, 217))
+        d.line([(0, 1), (w, 1)], fill=(252, 252, 253))
+        d.line([(0, h - 1), (w, h - 1)], fill=(196, 200, 207))
         self._bg_im = ImageTk.PhotoImage(im)
         self.create_image(0, 0, anchor="nw", image=self._bg_im)
 
-        # Picasa 3 标志性左侧 16px 立体白银圆纽 + 翡翠绿三角
-        cx, cy = 15, h // 2
-        r = 7
-        self.create_oval(cx - r, cy - r + 1, cx + r, cy + r + 1, fill="#FFFFFF", outline="")
-        self.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#F5F6F8", outline="#A6ABB4", width=1)
+        # 轻量级 Picasa 3 左侧小圆纽 + 翡翠绿三角
+        cx, cy = 13, h // 2
+        r = 6
+        self.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#F7F8FA", outline="#B5BAC3", width=1)
         if self._collapsed:
-            self.create_polygon(cx - 2, cy - 4, cx + 4, cy, cx - 2, cy + 4, fill="#458B3B", outline="")
+            self.create_polygon(cx - 2, cy - 3, cx + 3, cy, cx - 2, cy + 3, fill="#458B3B", outline="")
         else:
-            self.create_polygon(cx - 4, cy - 2, cx + 4, cy - 2, cx, cy + 4, fill="#458B3B", outline="")
+            self.create_polygon(cx - 3, cy - 2, cx + 3, cy - 2, cx, cy + 3, fill="#458B3B", outline="")
 
-        self.create_text(29, cy + 1, anchor="w", text=self._text, font=("Microsoft YaHei UI", 9, "bold"), fill="#FFFFFF")
-        self.create_text(29, cy, anchor="w", text=self._text, font=("Microsoft YaHei UI", 9, "bold"), fill="#30353C")
+        self.create_text(25, cy, anchor="w", text=self._text, font=("Microsoft YaHei UI", 9, "bold"), fill="#3A4048")
 
 
 class PicasaSegmentedBar(tk.Canvas):

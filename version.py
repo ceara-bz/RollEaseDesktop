@@ -1,4 +1,4 @@
 # -*- coding: utf-8 -*-
 """RollEaseDesktop 单一版本来源。"""
 
-APP_VERSION = "V0.1.7"
+APP_VERSION = "V0.1.8"

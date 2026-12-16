@@ -130,9 +130,8 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
         srv = LanSyncServer(db_path=db, port=0, bind_host="127.0.0.1")
         url, orig_pin = srv.start()
         try:
-            # 1. 连续 5 次错误 PIN 必须触发 403 且自动重置 PIN（P1-2）
+            # 1. 连续 5 次错误 PIN 必须仅锁定来源 IP（120s），不全局重置 PIN（防单 IP DoS 打断合法配对）
             for i in range(LanSyncServer.MAX_PIN_FAILURES):
-                # 清除本测试中 IP 退避时间戳以快速测满 5 次重置
                 srv._ip_backoff_until.clear()
                 req_bad = urllib.request.Request(
                     f"{url}/api/sync",
@@ -145,8 +144,8 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
                     raise AssertionError("Expected 403 for invalid PIN")
                 except urllib.error.HTTPError as e:
                     assert e.code == 403, e.code
-            assert srv.pin != orig_pin and srv.fail_count.get("127.0.0.1", 0) == 0
-            # 验证按 IP 隔离：另一 IP 的计数不受 127.0.0.1 失败影响
+            assert srv.pin == orig_pin, "PIN must not be globally reset by a single bad IP"
+            assert srv._ip_backoff_until.get("127.0.0.1", 0.0) > 0.0
             assert srv.fail_count.get("192.168.1.99", 0) == 0
             srv._ip_backoff_until.clear()
             active_pin = srv.pin
@@ -363,6 +362,24 @@ def test_review_v017_contracts():
             })
             row1 = [e for e in store.get_frame_exif_for_record(rec) if e["frame"] == 1][0]
             assert row1["latitude"] is None and row1["longitude"] is None, row1
+
+            # V0.1.8: 绑定本地/手机卷时迁移 frame_exif_logs 必须携带 updatedAtMillis
+            local_dir = tmp / "local_roll"
+            local_dir.mkdir()
+            Image.new("RGB", (64, 48), (50, 60, 70)).save(local_dir / "01.jpg", "JPEG")
+            store.import_local_photo_folders(local_dir)
+            local_rec = [r for r in store.get_load_records() if r["syncId"].startswith("local-")][0]
+            store.set_frame_gps(int(local_rec["remoteId"]), 2, 39.9042, 116.4074, camera="Leica M6")
+            store.bind_phone_roll_to_local_folder(local_rec["syncId"], "roll-88")
+            migrated_row = store.conn.execute(
+                "SELECT updatedAtMillis, latitude FROM frame_exif_logs WHERE recordId = 88 AND frame = 2"
+            ).fetchone()
+            assert migrated_row is not None and int(migrated_row["updatedAtMillis"]) > 0, dict(migrated_row)
+
+            # V0.1.8: 官方 Picasa 3 颜色常量断言
+            p_skin = DESKTOP_SKINS["picasa_classic"]
+            assert p_skin.bg == "#FFFFFF" and p_skin.sidebar_bg == "#F3F3F3"
+            assert p_skin.accent == "#25648B" and p_skin.accent_soft == "#83A7BD"
         finally:
             store.conn.close()
 

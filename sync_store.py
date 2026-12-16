@@ -485,12 +485,12 @@ class DesktopStore:
         if local_rid is not None and phone_rid is not None:
             cur.execute(
                 """
-                INSERT OR IGNORE INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note)
-                SELECT ?, frame, timestampMs, latitude, longitude, camera, note
+                INSERT OR IGNORE INTO frame_exif_logs(recordId, frame, timestampMs, updatedAtMillis, latitude, longitude, camera, note)
+                SELECT ?, frame, timestampMs, COALESCE(updatedAtMillis, timestampMs, ?), latitude, longitude, camera, note
                   FROM frame_exif_logs
                  WHERE recordId = ?
                 """,
-                (phone_rid, local_rid),
+                (phone_rid, ts, local_rid),
             )
         if local_sync_id != phone_sync_id and local_sync_id.startswith("local-"):
             if local_rid is not None:

@@ -148,11 +148,10 @@ class LanSyncServer:
             self.fail_count[client_ip] = ip_fails
             backoff_s = min(2 ** (ip_fails - 1), 16)
             if ip_fails >= self.MAX_PIN_FAILURES:
-                self.pin = self._gen_pin()
                 self.fail_count[client_ip] = 0
-                self._ip_backoff_until[client_ip] = now + 30.0
-                self._emit_log(f"安全防护：来源 {client_ip} 连续 {self.MAX_PIN_FAILURES} 次 PIN 错误，已锁定该 IP 30s 并重置新 PIN：{self.pin}")
-                return False, "连续 5 次 PIN 错误，已锁定当前设备 30 秒并重置电脑端 PIN。"
+                self._ip_backoff_until[client_ip] = now + 120.0
+                self._emit_log(f"安全防护：来源 {client_ip} 连续 {self.MAX_PIN_FAILURES} 次 PIN 错误，已单独锁定该 IP 120 秒（不影响其他正常配对设备）")
+                return False, "连续 5 次 PIN 错误，已锁定当前设备 120 秒，请稍后再试。"
 
             self._ip_backoff_until[client_ip] = now + min(backoff_s * 0.25, 4.0)
             return False, f"配对 PIN 不正确（当前设备剩余 {self.MAX_PIN_FAILURES - ip_fails} 次机会）。"
@@ -292,6 +291,7 @@ class LanSyncServer:
 
                 self._send(404, b"Not Found", "text/plain; charset=utf-8")
 
+        self.is_loopback_fallback = False
         try:
             self._httpd = ThreadingHTTPServer((self.lan_ip, self.port), Handler)
         except OSError:
@@ -299,9 +299,13 @@ class LanSyncServer:
                 self._httpd = ThreadingHTTPServer((self.lan_ip, 0), Handler)
             except OSError:
                 self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                self.is_loopback_fallback = True
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
-        self._emit_log(f"局域网无线同步已启动（仅限可信任 Wi-Fi）：{self.url}  |  配对 PIN：{self.pin}")
+        if self.is_loopback_fallback:
+            self._emit_log(f"警告：无法绑定局域网网卡，已回退到本机环回 {self.url}（仅本机可用，手机无法连接，请检查 Wi-Fi 与防火墙）")
+        else:
+            self._emit_log(f"局域网无线同步已启动（仅限可信任 Wi-Fi）：{self.url}  |  配对 PIN：{self.pin}")
         return self.url, self.pin
 
     def stop(self):
