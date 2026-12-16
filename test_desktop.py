@@ -544,9 +544,60 @@ def test_ui_zoom_pan_and_zero_flash():
             win._switch_tab("gps")
             win.update()
             assert getattr(win, "_active_map_widget", None) is not None
+
+            # V0.3.0: 翻拍冲扫暗房标签页挂载与实时渲染验证
+            win._switch_tab("darkroom")
+            win.update()
+            assert win._active_zoom_canvas is not None
             win.withdraw()
         finally:
             win._on_close()
+
+
+def test_film_darkroom_engine():
+    """验证 100% 原创光学密度底片反相（彩负/黑白/正片）、吸管采样与非破坏性批量冲洗。"""
+    import numpy as np
+    from film_darkroom import (
+        DarkroomParams,
+        batch_develop_photos,
+        develop_image,
+        sample_film_base_from_point,
+    )
+
+    # 构造模拟彩负底片：外圈橙色片基 (220, 150, 95)，中心暗部（正片应为亮部）(55, 42, 35)
+    arr = np.full((120, 160, 3), [220, 150, 95], dtype=np.uint8)
+    arr[30:90, 40:120] = [55, 42, 35]
+    neg_im = Image.fromarray(arr, mode="RGB")
+
+    # 1. 吸管采样橙色片基
+    base_rgb = sample_film_base_from_point(neg_im, 10, 10)
+    assert abs(base_rgb[0] - 220) < 2 and abs(base_rgb[1] - 150) < 2 and abs(base_rgb[2] - 95) < 2, base_rgb
+
+    # 2. 彩负反相：片基变暗、暗底片中心变为亮正片
+    pos_im = develop_image(neg_im, DarkroomParams(film_mode="color_neg", base_rgb=base_rgb, border_trim_pct=0.0))
+    pos_arr = np.asarray(pos_im)
+    center_luma = float(pos_arr[60, 80].mean())
+    border_luma = float(pos_arr[10, 10].mean())
+    assert center_luma > border_luma + 120, (center_luma, border_luma)
+
+    # 3. 黑白负片反相：三通道严格相等
+    bw_im = develop_image(neg_im, DarkroomParams(film_mode="bw_neg", border_trim_pct=0.0))
+    bw_arr = np.asarray(bw_im)
+    assert np.array_equal(bw_arr[:, :, 0], bw_arr[:, :, 1]) and np.array_equal(bw_arr[:, :, 1], bw_arr[:, :, 2])
+
+    # 4. 正片调色与非破坏性批量输出
+    graded = develop_image(
+        pos_im,
+        DarkroomParams(film_mode="positive", exposure=0.2, contrast=10, highlights=-5, shadows=8, temperature=10, tint=-4, saturation=12),
+    )
+    assert graded.size == neg_im.size
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        p1 = tmp / "neg_01.jpg"
+        neg_im.save(p1, "JPEG")
+        outs = batch_develop_photos([p1], DarkroomParams(film_mode="color_neg", border_trim_pct=0.0), tmp / "developed")
+        assert len(outs) == 1 and outs[0].exists() and p1.exists()
 
 
 if __name__ == "__main__":
@@ -556,5 +607,6 @@ if __name__ == "__main__":
     test_sync_v4_and_gps_exif()
     test_lan_sync_server_concurrency_and_pin_lockout()
     test_review_v017_contracts()
+    test_film_darkroom_engine()
     test_ui_zoom_pan_and_zero_flash()
-    print("RollEaseDesktop tests: ALL 7 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, V0.1.7+ CONTRACTS, ZERO-FLASH PS ZOOM UI) PASSED")
+    print("RollEaseDesktop tests: ALL 8 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, ZERO-FLASH PS ZOOM UI) PASSED")
