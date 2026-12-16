@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from dataclasses import dataclass
 from typing import Callable
 
@@ -156,11 +157,18 @@ class PicasaPillButton(tk.Canvas):
         parent_bg: str | None = None,
     ):
         bg = parent_bg or parent.cget("bg")
-        txt_w = sum(11 if ord(ch) > 127 else 6 for ch in text)
-        ic_w = (icon.width() + (5 if text else 0)) if icon else 0
-        calc_w = width if width is not None else max(30, txt_w + ic_w + 18)
+        f_family = font[0] if len(font) > 0 else "Microsoft YaHei UI"
+        f_size = font[1] if len(font) > 1 else 9
+        f_weight = font[2] if len(font) > 2 else "normal"
+        f_obj = tkfont.Font(family=f_family, size=f_size, weight=f_weight)
+        txt_w = f_obj.measure(text) if text else 0
+        gap_px = 6 if (icon and text) else 0
+        ic_w = icon.width() if icon else 0
+        pad_x = 24
+        calc_w = width if width is not None else max(38, txt_w + ic_w + gap_px + pad_x)
+        calc_h = max(height, (icon.height() if icon else 0) + 12, f_obj.metrics("linespace") + 10)
 
-        super().__init__(parent, width=calc_w, height=height, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
+        super().__init__(parent, width=calc_w, height=calc_h, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         self._cmd = command
         self._icon_ref = icon
 
@@ -179,18 +187,18 @@ class PicasaPillButton(tk.Canvas):
 
         p_top, p_bot, p_bd = (212, 220, 230), (232, 236, 242), (138, 152, 170)
 
-        self._im_norm = _render_rounded_pill(calc_w, height, radius, n_top, n_bot, n_bd, bg_hex=bg)
-        self._im_hov = _render_rounded_pill(calc_w, height, radius, h_top, h_bot, h_bd, bg_hex=bg)
-        self._im_prs = _render_rounded_pill(calc_w, height, radius, p_top, p_bot, p_bd, bg_hex=bg)
+        self._im_norm = _render_rounded_pill(calc_w, calc_h, radius, n_top, n_bot, n_bd, bg_hex=bg)
+        self._im_hov = _render_rounded_pill(calc_w, calc_h, radius, h_top, h_bot, h_bd, bg_hex=bg)
+        self._im_prs = _render_rounded_pill(calc_w, calc_h, radius, p_top, p_bot, p_bd, bg_hex=bg)
 
         self._bg_id = self.create_image(0, 0, anchor="nw", image=self._im_norm)
         cx = calc_w // 2
-        cy = height // 2
+        cy = calc_h // 2
         if icon and text:
-            total_w = icon.width() + 5 + txt_w
-            x0 = max(7, (calc_w - total_w) // 2)
+            total_w = ic_w + gap_px + txt_w
+            x0 = max(10, (calc_w - total_w) // 2)
             self.create_image(x0, cy, anchor="w", image=icon)
-            self.create_text(x0 + icon.width() + 4, cy, anchor="w", text=text, fill=fg, font=font)
+            self.create_text(x0 + ic_w + gap_px, cy, anchor="w", text=text, fill=fg, font=font)
         elif icon:
             self.create_image(cx, cy, anchor="center", image=icon)
         else:

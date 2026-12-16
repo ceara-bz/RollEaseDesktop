@@ -290,18 +290,18 @@ class RollEaseDesktopApp(tk.Tk):
         s = self.skin
         self._ui_refs.clear()
 
-        # 1. 顶部 Picasa 3 银白细工具条（46px，高分屏清晰字号）
-        top_bar = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=46, padx=10)
+        # 1. 顶部 Picasa 3 银白细工具条（52px，大图标宽松排布不粘连）
+        top_bar = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=52, padx=12)
         top_bar.pack(side="top", fill="x")
         top_bar.pack_propagate(False)
 
         # 左：「导入备份」圆润胶囊按钮 + 视图小胶囊
         PicasaPillButton(
-            top_bar, text="导入备份", icon=self.assets.get_picasa_icon("camera", 17),
-            command=self._import_json_file, height=30, radius=8, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.chrome_bg,
+            top_bar, text="导入备份", icon=self.assets.get_picasa_icon("camera", 20),
+            command=self._import_json_file, height=34, radius=8, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.chrome_bg,
         ).pack(side="left", pady=8)
 
-        tk.Frame(top_bar, bg=s.border, width=1, height=22).pack(side="left", padx=8, pady=12)
+        tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
 
         for tid, ic, tip in [
             ("albums", "roll_folder", "相册"),
@@ -311,67 +311,67 @@ class RollEaseDesktopApp(tk.Tk):
             ("sync", "sync", "同步"),
         ]:
             PicasaPillButton(
-                top_bar, text=tip, icon=self.assets.get_picasa_icon(ic, 16),
+                top_bar, text=tip, icon=self.assets.get_picasa_icon(ic, 20),
                 active=(self.current_tab == tid), command=lambda t=tid: self._switch_tab(t),
-                height=29, radius=7, font=("Microsoft YaHei UI", 9, "bold" if self.current_tab == tid else "normal"), parent_bg=s.chrome_bg,
-            ).pack(side="left", padx=2, pady=8)
+                height=34, radius=8, font=("Microsoft YaHei UI", 9, "bold" if self.current_tab == tid else "normal"), parent_bg=s.chrome_bg,
+            ).pack(side="left", padx=4, pady=8)
 
         # 中：Picasa「筛选 / Filters」圆润小胶囊
-        tk.Frame(top_bar, bg=s.border, width=1, height=22).pack(side="left", padx=10, pady=12)
-        tk.Label(top_bar, text="筛选", font=("Microsoft YaHei UI", 9), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 4))
+        tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
+        tk.Label(top_bar, text="筛选", font=("Microsoft YaHei UI", 9), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 6))
         PicasaPillButton(
-            top_bar, text="仅看有GPS", icon=self.assets.get_picasa_icon("gps", 15),
+            top_bar, text="仅看有GPS", icon=self.assets.get_picasa_icon("gps", 18),
             active=self._filter_only_gps, command=self._toggle_filter_gps,
-            height=27, radius=13, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=2, pady=9)
+            height=32, radius=15, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
+        ).pack(side="left", padx=4, pady=9)
         PicasaPillButton(
-            top_bar, text="已关联目录", icon=self.assets.get_picasa_icon("roll_folder", 15),
+            top_bar, text="已关联目录", icon=self.assets.get_picasa_icon("roll_folder", 18),
             active=self._filter_only_linked, command=self._toggle_filter_linked,
-            height=27, radius=13, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=2, pady=9)
+            height=32, radius=15, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
+        ).pack(side="left", padx=4, pady=9)
 
         # 右：Picasa 标志性宽白搜索框
-        search_box = tk.Frame(top_bar, bg="#FFFFFF", highlightbackground="#A9B0BA", highlightthickness=1, padx=8, pady=3)
-        search_box.pack(side="right", pady=8, padx=(8, 2))
+        search_box = tk.Frame(top_bar, bg="#FFFFFF", highlightbackground="#A9B0BA", highlightthickness=1, padx=8, pady=4)
+        search_box.pack(side="right", pady=9, padx=(8, 2))
         tk.Label(search_box, text="🔍", font=("Segoe UI Emoji", 9), bg="#FFFFFF", fg=s.muted).pack(side="left")
-        ent = tk.Entry(search_box, textvariable=self._search_var, width=26, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg=s.text, relief="flat")
+        ent = tk.Entry(search_box, textvariable=self._search_var, width=22, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg=s.text, relief="flat")
         ent.pack(side="left", padx=(4, 2))
         ent.bind("<Return>", lambda _e: self._refresh_view())
 
-        # 2. 中部左右分割（左 244px Picasa 目录树 + 右 #EFEFEF 相册画布）
+        # 2. 中部左右分割（左 276px Picasa 目录树 + 右 #EFEFEF 相册画布）
         pane = tk.PanedWindow(self, orient="horizontal", bg=s.border, sashwidth=4, relief="flat")
         pane.pack(side="top", fill="both", expand=True)
 
-        self.left_host = tk.Frame(pane, bg=s.sidebar_bg, width=244)
-        pane.add(self.left_host, minsize=215)
+        self.left_host = tk.Frame(pane, bg=s.sidebar_bg, width=276)
+        pane.add(self.left_host, minsize=240)
 
         self.stage_host = tk.Frame(pane, bg=s.bg)
         pane.add(self.stage_host, minsize=640)
 
-        # 3. Picasa 3 标志性蓝色渐变信息条（26px）
-        self.blue_cv = tk.Canvas(self, height=26, bg="#4F80BC", highlightthickness=0)
+        # 3. Picasa 3 标志性蓝色渐变信息条（28px）
+        self.blue_cv = tk.Canvas(self, height=28, bg="#4F80BC", highlightthickness=0)
         self.blue_cv.pack(side="top", fill="x")
-        self._blue_bar_ref = render_picasa_blue_bar(2400, 26)
+        self._blue_bar_ref = render_picasa_blue_bar(2400, 28)
         self.blue_cv.create_image(0, 0, anchor="nw", image=self._blue_bar_ref)
         self.blue_text_id = self.blue_cv.create_text(
-            18, 13, anchor="w", text=f"RollEase Desktop {APP_VERSION} · 单击任意照片查看 EXIF 与 GPS 信息，双击全屏看图",
+            18, 14, anchor="w", text=f"RollEase Desktop {APP_VERSION} · 单击任意照片查看 EXIF 与 GPS 信息，双击全屏看图",
             font=("Microsoft YaHei UI", 9, "bold"), fill="#FFFFFF",
         )
 
-        # 4. Picasa 3 标志性底部 82px 照片托盘 + 7 枚 2010 光泽拟物大图标 + 圆珠滑块
-        dock = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=82, padx=10, pady=6)
+        # 4. Picasa 3 标志性底部 94px 照片托盘 + 7 枚 44×44 2010 光泽拟物大图标 + 圆珠滑块
+        dock = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=94, padx=12, pady=6)
         dock.pack(side="bottom", fill="x")
         dock.pack_propagate(False)
 
-        # 左：白色沉孔「照片托盘 Photo Tray」（固定像素 64×48 预览框，绝不拉伸变形）
-        tray_box = tk.Frame(dock, bg="#FFFFFF", highlightbackground="#AEB5BF", highlightthickness=1, width=248, height=64, padx=6, pady=5)
+        # 左：白色沉孔「照片托盘 Photo Tray」（固定像素 72×56 预览框）
+        tray_box = tk.Frame(dock, bg="#FFFFFF", highlightbackground="#AEB5BF", highlightthickness=1, width=260, height=74, padx=8, pady=6)
         tray_box.pack(side="left")
         tray_box.pack_propagate(False)
 
-        thumb_holder = tk.Frame(tray_box, bg="#E8EAEE", width=64, height=50, highlightbackground="#C5CBD4", highlightthickness=1)
-        thumb_holder.pack(side="left", padx=(2, 8))
+        thumb_holder = tk.Frame(tray_box, bg="#E8EAEE", width=72, height=58, highlightbackground="#C5CBD4", highlightthickness=1)
+        thumb_holder.pack(side="left", padx=(2, 10))
         thumb_holder.pack_propagate(False)
-        self.tray_thumb_lbl = tk.Label(thumb_holder, bg="#E8EAEE", text="🖼", font=("Segoe UI Emoji", 12), fg="#9AA2AE")
+        self.tray_thumb_lbl = tk.Label(thumb_holder, bg="#E8EAEE", text="🖼", font=("Segoe UI Emoji", 14), fg="#9AA2AE")
         self.tray_thumb_lbl.pack(fill="both", expand=True)
 
         self.tray_info_lbl = tk.Label(
@@ -380,9 +380,9 @@ class RollEaseDesktopApp(tk.Tk):
         )
         self.tray_info_lbl.pack(side="left", fill="both", expand=True)
 
-        # 中：Picasa 标志性 7 枚 36×36 2010 光泽拟物大图标 + 底部标签
+        # 中：Picasa 标志性 7 枚 44×44 2010 光泽拟物大图标 + 底部标签
         icon_dock = tk.Frame(dock, bg=s.chrome_bg)
-        icon_dock.pack(side="left", padx=16)
+        icon_dock.pack(side="left", padx=18)
 
         for ic_name, lbl_txt, cmd in [
             ("sync", "扫码同步", lambda: self._switch_tab("sync")),
@@ -393,7 +393,7 @@ class RollEaseDesktopApp(tk.Tk):
             ("film_stock", "胶卷库存", lambda: self._switch_tab("stock")),
             ("camera", "相机库", lambda: self._switch_tab("cameras")),
         ]:
-            im = self.assets.get_picasa_icon(ic_name, 36)
+            im = self.assets.get_picasa_icon(ic_name, 44)
             tk.Button(
                 icon_dock,
                 text=lbl_txt,
@@ -404,28 +404,28 @@ class RollEaseDesktopApp(tk.Tk):
                 fg=s.text,
                 activebackground="#DCE7F5",
                 relief="flat",
-                padx=8,
+                padx=10,
                 pady=2,
                 cursor="hand2",
                 command=cmd,
-            ).pack(side="left", padx=3)
+            ).pack(side="left", padx=4)
 
         # 右：Picasa 圆润沉孔 + 立体圆珠缩放滑块 + 圆角辅助按钮
         right_dock = tk.Frame(dock, bg=s.chrome_bg)
         right_dock.pack(side="right")
 
         zoom_row = tk.Frame(right_dock, bg=s.chrome_bg)
-        zoom_row.pack(anchor="e", pady=(2, 4))
-        tk.Label(zoom_row, text="缩略图", font=("Microsoft YaHei UI", 9), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 4))
+        zoom_row.pack(anchor="e", pady=(4, 6))
+        tk.Label(zoom_row, text="缩略图", font=("Microsoft YaHei UI", 9), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 6))
         PicasaZoomSlider(
-            zoom_row, variable=self._thumb_size_var, min_val=116, max_val=224, width=136, height=24,
+            zoom_row, variable=self._thumb_size_var, min_val=116, max_val=224, width=140, height=24,
             command=self._on_zoom_changed, parent_bg=s.chrome_bg,
         ).pack(side="left")
 
         mini_row = tk.Frame(right_dock, bg=s.chrome_bg)
         mini_row.pack(anchor="e")
-        PicasaPillButton(mini_row, text="地图定位", icon=self.assets.get_picasa_icon("gps", 14), command=self._open_selected_tray_map, height=26, radius=12, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg).pack(side="left", padx=2)
-        PicasaPillButton(mini_row, text="GPS表", command=lambda: self._switch_tab("gps"), height=26, radius=12, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg).pack(side="left", padx=2)
+        PicasaPillButton(mini_row, text="地图定位", icon=self.assets.get_picasa_icon("gps", 16), command=self._open_selected_tray_map, height=29, radius=14, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg).pack(side="left", padx=3)
+        PicasaPillButton(mini_row, text="GPS表", command=lambda: self._switch_tab("gps"), height=29, radius=14, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg).pack(side="left", padx=3)
 
         self._build_picasa_left_tree()
 
@@ -459,9 +459,9 @@ class RollEaseDesktopApp(tk.Tk):
 
         cv = tk.Canvas(self.left_host, bg=s.sidebar_bg, highlightthickness=0)
         sb = PicasaScrollbar(self.left_host, command=cv.yview, width=12, parent_bg=s.sidebar_bg)
-        inner = tk.Frame(cv, bg=s.sidebar_bg, padx=6, pady=6)
+        inner = tk.Frame(cv, bg=s.sidebar_bg, padx=8, pady=8)
         inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
-        cv.create_window((0, 0), window=inner, anchor="nw", width=224)
+        cv.create_window((0, 0), window=inner, anchor="nw", width=254)
         cv.configure(yscrollcommand=sb.set)
         cv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -481,9 +481,9 @@ class RollEaseDesktopApp(tk.Tk):
             filtered.append((r, g_cnt))
 
         # 圆润银白金属分组标题条 1：胶卷相册
-        PicasaSectionHeader(inner, text=f"▾  胶卷相册 ({len(filtered)})", width=212, height=28, parent_bg=s.sidebar_bg).pack(fill="x", pady=(0, 4))
+        PicasaSectionHeader(inner, text=f"▾  胶卷相册 ({len(filtered)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(0, 5))
 
-        folder_ic = self.assets.get_picasa_icon("roll_folder", 17)
+        folder_ic = self.assets.get_picasa_icon("roll_folder", 22)
         last_year = None
         for r, g_cnt in filtered:
             yr = fmt_year(r.get("loadedDateMillis"))
@@ -513,7 +513,7 @@ class RollEaseDesktopApp(tk.Tk):
                 w.bind("<Button-1>", _pick)
 
         # 圆润银白金属分组标题条 2：暗房工具与同步
-        PicasaSectionHeader(inner, text="▾  暗房工具与同步", width=212, height=28, parent_bg=s.sidebar_bg).pack(fill="x", pady=(10, 4))
+        PicasaSectionHeader(inner, text="▾  暗房工具与同步", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(12, 5))
 
         for tid, ic_name, title in [
             ("gps", "gps", "GPS 坐标台"),
@@ -524,9 +524,9 @@ class RollEaseDesktopApp(tk.Tk):
             is_sel = (self.current_tab == tid)
             row_bg = sel_bg if is_sel else s.sidebar_bg
             row_fg = "#FFFFFF" if is_sel else s.text
-            row = tk.Frame(inner, bg=row_bg, padx=8, pady=5, cursor="hand2")
+            row = tk.Frame(inner, bg=row_bg, padx=8, pady=6, cursor="hand2")
             row.pack(fill="x")
-            ic = self.assets.get_picasa_icon(ic_name, 17)
+            ic = self.assets.get_picasa_icon(ic_name, 22)
             if ic:
                 tk.Label(row, image=ic, bg=row_bg).pack(side="left", padx=(0, 6))
             lbl = tk.Label(row, text=title, font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
