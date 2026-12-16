@@ -189,9 +189,58 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
 
 def test_desktop_skins():
     from sync_store import APP_VERSION
-    assert APP_VERSION == "V0.1.0"
+    assert APP_VERSION == "V0.1.1"
     assert len(DESKTOP_SKINS) == 1
     assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
+
+
+def test_local_folder_import_and_phone_bind():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        roll_dir = tmp / "2026-12_Tokyo_Portra400"
+        roll_dir.mkdir()
+        for i in range(1, 4):
+            Image.new("RGB", (120, 80), (40 * i, 100, 160)).save(roll_dir / f"IMG_{i:04d}.jpg", "JPEG")
+
+        store = DesktopStore(tmp / "local_first.db")
+        try:
+            rolls, photos = store.import_local_photo_folders(tmp)
+            assert rolls == 1 and photos == 3
+            recs = store.get_load_records()
+            assert len(recs) == 1 and recs[0]["syncId"].startswith("local-")
+            local_sid = recs[0]["syncId"]
+
+            # 模拟手机同步进来一卷真实拍摄记录
+            store.merge_v4_dict({
+                "formatVersion": 4,
+                "films": [],
+                "cameras": [],
+                "loadRecords": [{
+                    "id": 77,
+                    "syncId": "phone-roll-77",
+                    "filmName": "Kodak Portra 400",
+                    "camera": "Nikon F3",
+                    "expiryDateMillis": 1796500000000,
+                    "loadedDateMillis": 1765000000000,
+                    "finished": True,
+                    "stage": 2,
+                    "shotCount": 3,
+                    "totalFrames": 36,
+                    "updatedAtMillis": 1765000001000,
+                }],
+                "frameExifLogs": [
+                    {"recordId": 77, "frame": 1, "timestampMs": 1765000002000, "latitude": 35.6762, "longitude": 139.6503, "camera": "Nikon F3"}
+                ],
+            })
+            bound_sid = store.bind_phone_roll_to_local_folder(local_sid, "phone-roll-77")
+            assert bound_sid == "phone-roll-77"
+            recs_after = store.get_load_records()
+            assert len(recs_after) == 1
+            assert recs_after[0]["filmName"] == "Kodak Portra 400"
+            assert recs_after[0]["albumRelPath"] == str(roll_dir.resolve())
+            assert len(store.get_frame_exif_for_record(recs_after[0])) == 1
+        finally:
+            store.conn.close()
 
 
 def test_gps_workbench_and_gpx_import():
@@ -233,7 +282,8 @@ def test_gps_workbench_and_gpx_import():
 
 if __name__ == "__main__":
     test_desktop_skins()
+    test_local_folder_import_and_phone_bind()
     test_gps_workbench_and_gpx_import()
     test_sync_v4_and_gps_exif()
     test_lan_sync_server_concurrency_and_pin_lockout()
-    print("RollEaseDesktop tests: ALL 4 SUITES (VISTA AERO, GPS WORKBENCH/GPX, ATOMIC EXIF, LAN SYNC) PASSED")
+    print("RollEaseDesktop tests: ALL 5 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC) PASSED")

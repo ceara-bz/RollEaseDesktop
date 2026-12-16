@@ -22,7 +22,7 @@ from typing import Any
 import piexif
 import requests
 
-APP_VERSION = "V0.1.0"
+APP_VERSION = "V0.1.1"
 SYNC_FORMAT_VERSION = 4
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -280,6 +280,148 @@ class DesktopStore:
             (rel_or_abs_path, ts, sync_id),
         )
         self.conn.commit()
+
+    def import_local_photo_folders(self, root_dir: Path) -> tuple[int, int]:
+        """
+        Picasa 风格本地成片文件夹导入：
+        - 若所选目录本身直接包含照片，则导入该目录为 1 卷相册；
+        - 若所选目录是总目录，则自动扫描其下最多 2 层包含照片的子文件夹，一次性全部导入左侧胶卷树！
+        返回 (新增或更新的卷数, 总照片张数)。
+        """
+        import hashlib
+
+        root = root_dir.resolve()
+        if not root.exists() or not root.is_dir():
+            return 0, 0
+
+        candidate_dirs: list[tuple[Path, list[Path]]] = []
+        direct_photos = list_roll_photos(root)
+        if direct_photos:
+            candidate_dirs.append((root, direct_photos))
+        else:
+            for sub in sorted(root.iterdir(), key=lambda x: x.name.lower()):
+                if not sub.is_dir() or sub.name.startswith("."):
+                    continue
+                sub_photos = list_roll_photos(sub)
+                if sub_photos:
+                    candidate_dirs.append((sub, sub_photos))
+                else:
+                    for sub2 in sorted(sub.iterdir(), key=lambda x: x.name.lower()):
+                        if sub2.is_dir() and not sub2.name.startswith("."):
+                            p2 = list_roll_photos(sub2)
+                            if p2:
+                                candidate_dirs.append((sub2, p2))
+
+        imported_rolls = 0
+        total_photos = 0
+        cur = self.conn.cursor()
+        for folder, photos in candidate_dirs:
+            abs_str = str(folder.resolve())
+            # 优先检查是否已有卷关联了此文件夹
+            existing = cur.execute(
+                "SELECT syncId, remoteId FROM load_records WHERE albumRelPath = ?",
+                (abs_str,),
+            ).fetchone()
+            # 用目录内最早照片的修改时间作为该卷拍摄/冲扫日期
+            try:
+                oldest_ms = int(min(p.stat().st_mtime for p in photos) * 1000)
+            except Exception:
+                oldest_ms = now_ms()
+            ts = now_ms()
+            if existing:
+                cur.execute(
+                    "UPDATE load_records SET shotCount = ?, totalFrames = MAX(totalFrames, ?), updatedAtMillis = ? WHERE syncId = ?",
+                    (len(photos), len(photos), ts, existing["syncId"]),
+                )
+            else:
+                digest = hashlib.sha1(abs_str.lower().encode("utf-8")).hexdigest()
+                sid = "local-" + digest[:12]
+                local_rid = -(int(digest[:7], 16) % 1_000_000 + 1)
+                cur.execute(
+                    """
+                    INSERT INTO load_records(
+                        syncId, filmId, filmName, expiryDateMillis, loadedDateMillis, camera,
+                        finished, finishedDateMillis, createdAtMillis, stage, labName,
+                        shotCount, totalFrames, pushPull, shootNote, filmPrice,
+                        updatedAtMillis, albumRelPath, filmFormat, remoteId
+                    )
+                    VALUES(?, 0, ?, ?, ?, ?, 1, ?, ?, 2, NULL, ?, ?, NULL, NULL, NULL, ?, ?, '135', ?)
+                    ON CONFLICT(syncId) DO UPDATE SET
+                        shotCount=excluded.shotCount,
+                        totalFrames=MAX(load_records.totalFrames, excluded.totalFrames),
+                        albumRelPath=excluded.albumRelPath,
+                        updatedAtMillis=excluded.updatedAtMillis
+                    """,
+                    (sid, folder.name, oldest_ms, oldest_ms, "待匹配相机", oldest_ms, oldest_ms, len(photos), len(photos), ts, abs_str, local_rid),
+                )
+            imported_rolls += 1
+            total_photos += len(photos)
+        self.conn.commit()
+        return imported_rolls, total_photos
+
+    def update_roll_metadata(
+        self,
+        sync_id: str,
+        film_name: str,
+        camera: str,
+        lab_name: str | None = None,
+        shoot_note: str | None = None,
+    ) -> None:
+        """在电脑端直接编辑某卷的胶卷型号、相机、冲扫店与备注。"""
+        ts = now_ms()
+        self.conn.execute(
+            """
+            UPDATE load_records
+               SET filmName = ?, camera = ?, labName = ?, shootNote = ?, updatedAtMillis = ?
+             WHERE syncId = ?
+            """,
+            (
+                film_name.strip() or "未命名胶卷",
+                camera.strip() or "待匹配相机",
+                (lab_name or "").strip() or None,
+                (shoot_note or "").strip() or None,
+                ts,
+                sync_id,
+            ),
+        )
+        self.conn.commit()
+
+    def bind_phone_roll_to_local_folder(self, local_sync_id: str, phone_sync_id: str) -> str:
+        """
+        将手机同步过来的拍摄记录（胶卷、相机、冲扫店、笔记与帧级 GPS）绑定到已导入的本地成片文件夹：
+        把 local_sync_id 的 albumRelPath 转移到 phone_sync_id，并清理临时的 local-* 占位记录。
+        返回绑定后生效的 syncId（即 phone_sync_id）。
+        """
+        cur = self.conn.cursor()
+        local_row = cur.execute("SELECT * FROM load_records WHERE syncId = ?", (local_sync_id,)).fetchone()
+        phone_row = cur.execute("SELECT * FROM load_records WHERE syncId = ?", (phone_sync_id,)).fetchone()
+        if not local_row or not phone_row:
+            raise ValueError("未找到对应的本地文件夹记录或手机拍摄记录。")
+        album_path = local_row["albumRelPath"]
+        ts = now_ms()
+        cur.execute(
+            "UPDATE load_records SET albumRelPath = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (album_path, ts, phone_sync_id),
+        )
+        # 如果本地占位卷里已经手动录过帧级 GPS，也一并迁到手机卷（不覆盖手机已有帧）
+        local_rid = local_row["remoteId"]
+        phone_rid = phone_row["remoteId"]
+        if local_rid is not None and phone_rid is not None:
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note)
+                SELECT ?, frame, timestampMs, latitude, longitude, camera, note
+                  FROM frame_exif_logs
+                 WHERE recordId = ?
+                """,
+                (phone_rid, local_rid),
+            )
+        if local_sync_id != phone_sync_id and local_sync_id.startswith("local-"):
+            if local_rid is not None:
+                cur.execute("DELETE FROM frame_exif_logs WHERE recordId = ?", (local_rid,))
+            cur.execute("DELETE FROM load_records WHERE syncId = ?", (local_sync_id,))
+        self.conn.commit()
+        return phone_sync_id
 
     def update_record_note(self, sync_id: str, shoot_note: str):
         ts = now_ms()

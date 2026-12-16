@@ -207,9 +207,10 @@ class RollEaseDesktopApp(tk.Tk):
         menubar = tk.Menu(self)
 
         m_file = tk.Menu(menubar, tearoff=0)
+        m_file.add_command(label="📂 导入本地照片文件夹（支持单卷或成片总目录）...", command=self._import_local_photo_folder)
         m_file.add_command(label="关联当前卷本地文件夹...", command=self._action_link_current_roll)
         m_file.add_separator()
-        m_file.add_command(label="导入手机 JSON 备份...", command=self._import_json_file)
+        m_file.add_command(label="导入手机拍摄信息（JSON 备份）...", command=self._import_json_file)
         m_file.add_command(label="导出 Sync v4 JSON...", command=self._export_json_file)
         m_file.add_separator()
         m_file.add_command(label="退出", command=self._on_close)
@@ -295,10 +296,10 @@ class RollEaseDesktopApp(tk.Tk):
         top_bar.pack(side="top", fill="x")
         top_bar.pack_propagate(False)
 
-        # 左：「导入备份」圆润胶囊按钮 + 视图小胶囊
+        # 左：「导入照片」Picasa 核心入口（支持导入单卷或整个冲扫成片总目录）+ 视图小胶囊
         PicasaPillButton(
-            top_bar, text="导入备份", icon=self.assets.get_picasa_icon("camera", 20),
-            command=self._import_json_file, height=34, radius=8, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.chrome_bg,
+            top_bar, text="导入照片文件夹", icon=self.assets.get_picasa_icon("roll_folder", 20),
+            variant="green", command=self._import_local_photo_folder, height=34, radius=8, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.chrome_bg,
         ).pack(side="left", pady=8)
 
         tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
@@ -629,13 +630,28 @@ class RollEaseDesktopApp(tk.Tk):
         rec = self._current_record()
         if not rec:
             self._update_blue_bar_and_tray(None, None, None, None, [])
+            empty = tk.Frame(self.stage_host, bg=s.bg)
+            empty.pack(expand=True)
             tk.Label(
-                self.stage_host,
-                text="胶卷相册库目前为空\n\n点击底部绿色「扫码同步」图标连接手机，或点击顶部「导入备份」。",
-                font=("Microsoft YaHei UI", 11),
+                empty,
+                text="像 Picasa 一样，先导入电脑里存放冲洗好胶片照片的文件夹吧！\n\n支持选择单卷照片目录，或直接选择整个「胶片成片总目录」（自动识别所有子卷）。\n导入后，随时可通过「扫码同步」或「导入手机拍摄信息」把相机、胶卷型号、笔记与 GPS 匹配写入 EXIF。",
+                font=("Microsoft YaHei UI", 10),
                 bg=s.bg,
                 fg=s.muted,
-            ).pack(expand=True)
+                justify="center",
+            ).pack(pady=(0, 16))
+            btn_bar = tk.Frame(empty, bg=s.bg)
+            btn_bar.pack()
+            PicasaPillButton(
+                btn_bar, text="导入本地照片文件夹", icon=self.assets.get_picasa_icon("roll_folder", 20),
+                variant="green", height=38, radius=9, font=("Microsoft YaHei UI", 10, "bold"), parent_bg=s.bg,
+                command=self._import_local_photo_folder,
+            ).pack(side="left", padx=6)
+            PicasaPillButton(
+                btn_bar, text="局域网扫码导入手机信息", icon=self.assets.get_picasa_icon("sync", 20),
+                variant="blue", height=38, radius=9, font=("Microsoft YaHei UI", 10), parent_bg=s.bg,
+                command=lambda: self._switch_tab("sync"),
+            ).pack(side="left", padx=6)
             return
 
         frame_exif = self.store.get_frame_exif_for_record(rec)
@@ -681,14 +697,17 @@ class RollEaseDesktopApp(tk.Tk):
         PicasaPillButton(
             btn_strip, text="▶ 灯箱看图",
             command=lambda: self._open_photo_viewer(photos[0], 1, rec, frame_map, exif_by_frame.get(1)) if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
-            height=26, radius=6, parent_bg=s.bg,
+            height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg,
         ).pack(side="left", padx=(0, 4))
-        PicasaPillButton(btn_strip, text="关联目录", icon=self.assets.get_picasa_icon("roll_folder", 14), command=lambda: self._link_folder_for_roll(rec), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
-        PicasaPillButton(btn_strip, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
-        PicasaPillButton(btn_strip, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
-        PicasaPillButton(btn_strip, text="写EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 14), command=lambda: self._run_write_exif(rec, frame_exif), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="匹配手机信息", icon=self.assets.get_picasa_icon("sync", 16), variant="blue", command=lambda: self._match_phone_roll_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="编辑卷信息", command=lambda: self._edit_roll_meta_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 16), command=lambda: self._batch_set_gps_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 16), command=lambda: self._import_gpx_for_roll(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="写EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 16), variant="green", command=lambda: self._run_write_exif(rec, frame_exif), height=28, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=3)
         if album_dir:
-            PicasaPillButton(btn_strip, text="打开目录", command=lambda d=album_dir: os.startfile(str(d)), height=26, radius=6, parent_bg=s.bg).pack(side="right")
+            PicasaPillButton(btn_strip, text="打开目录", command=lambda d=album_dir: os.startfile(str(d)), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="right")
+        else:
+            PicasaPillButton(btn_strip, text="关联本地目录", icon=self.assets.get_picasa_icon("roll_folder", 16), command=lambda: self._link_folder_for_roll(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="right")
 
         desc_txt = "  |  ".join(roll_notes) if roll_notes else (f"目录：{album_dir}" if album_dir else "尚未关联冲扫成片目录 — 点击上方「关联目录」")
         tk.Label(hdr, text=desc_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted, anchor="w").pack(fill="x", pady=(8, 0))
@@ -798,6 +817,126 @@ class RollEaseDesktopApp(tk.Tk):
                 act_bar, text="在地图中查看", variant="green", height=28, radius=7, parent_bg="#181B20",
                 command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])),
             ).pack(side="left", padx=6)
+
+    def _import_local_photo_folder(self):
+        chosen = filedialog.askdirectory(title="选择存放冲洗好胶片照片的文件夹（支持单卷或整个成片总目录）")
+        if not chosen:
+            return
+        rolls, photos = self.store.import_local_photo_folders(Path(chosen))
+        if rolls == 0:
+            messagebox.showinfo("未找到照片", f"在所选目录下（含两层子目录）未找到 JPG/PNG/WEBP/TIFF 照片：\n{chosen}")
+            return
+        self.selected_roll_id = None
+        self.selected_frame_no = None
+        self.selected_photo_path = None
+        messagebox.showinfo(
+            "本地照片文件夹导入成功",
+            f"已导入 {rolls} 卷胶片相册（共 {photos} 张成片）！\n\n"
+            "现在可以直接浏览照片，之后随时点击「匹配手机信息」或「扫码同步」把手机上的相机、胶卷、笔记与 GPS 写入 EXIF。",
+        )
+        self._switch_tab("albums")
+
+    def _edit_roll_meta_dialog(self, rec: dict):
+        s = self.skin
+        dlg = tk.Toplevel(self)
+        dlg.title(f"编辑卷信息 — {rec['filmName']}")
+        dlg.geometry("460x320")
+        dlg.configure(bg=s.bg)
+        dlg.transient(self)
+        dlg.grab_set()
+        apply_windows_glass(dlg)
+
+        outer, card = make_picasa_card(dlg, s, padx=16, pady=14)
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+
+        fields = [
+            ("胶卷型号", rec.get("filmName") or ""),
+            ("拍摄相机", rec.get("camera") or ""),
+            ("冲扫店", rec.get("labName") or ""),
+            ("整卷备注", rec.get("shootNote") or ""),
+        ]
+        vars_list: list[tk.StringVar] = []
+        for lbl, init in fields:
+            tk.Label(card, text=lbl, font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(4, 2))
+            v = tk.StringVar(value=init)
+            tk.Entry(card, textvariable=v, font=("Microsoft YaHei UI", 10), bg=s.surface_alt, fg=s.text).pack(fill="x", ipady=3)
+            vars_list.append(v)
+
+        def _save():
+            self.store.update_roll_metadata(
+                rec["syncId"],
+                vars_list[0].get(),
+                vars_list[1].get(),
+                vars_list[2].get(),
+                vars_list[3].get(),
+            )
+            dlg.destroy()
+            self._refresh_view()
+
+        row = tk.Frame(card, bg=s.surface)
+        row.pack(fill="x", pady=(14, 0))
+        PicasaPillButton(row, text="保存卷信息", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_save).pack(side="left")
+        PicasaPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+
+    def _match_phone_roll_dialog(self, local_rec: dict):
+        s = self.skin
+        all_recs = self.store.get_load_records()
+        phone_candidates = [r for r in all_recs if r["syncId"] != local_rec["syncId"] and not str(r["syncId"]).startswith("local-")]
+        if not phone_candidates:
+            ok = messagebox.askyesno(
+                "尚未导入手机拍摄记录",
+                "当前还没有来自手机「不胶虑」的拍摄记录。\n\n是否先打开「局域网扫码同步」把手机上的胶卷、相机、笔记与 GPS 同步过来？",
+            )
+            if ok:
+                self._switch_tab("sync")
+            return
+
+        dlg = tk.Toplevel(self)
+        dlg.title(f"为「{local_rec['filmName']}」匹配手机拍摄信息")
+        dlg.geometry("540x400")
+        dlg.configure(bg=s.bg)
+        dlg.transient(self)
+        dlg.grab_set()
+        apply_windows_glass(dlg)
+
+        outer, card = make_picasa_card(dlg, s, padx=14, pady=12)
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+        tk.Label(
+            card,
+            text=f"选择要绑定到本地文件夹「{local_rec['filmName']}」的手机拍摄记录（将自动同步胶卷名、相机、冲扫店、逐帧笔记与 GPS）：",
+            font=("Microsoft YaHei UI", 9),
+            bg=s.surface,
+            fg=s.text,
+            wraplength=470,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+        cols = ("film", "cam", "date", "shots")
+        tree = ttk.Treeview(card, columns=cols, show="headings", style="RollEase.Treeview", height=9)
+        for cid, cname, cw in [("film", "胶卷型号", 170), ("cam", "相机", 120), ("date", "装卷日期", 110), ("shots", "张数", 60)]:
+            tree.heading(cid, text=cname)
+            tree.column(cid, width=cw, anchor="center" if cid in ("date", "shots") else "w")
+        for r in phone_candidates:
+            tree.insert("", "end", iid=r["syncId"], values=(r["filmName"], r["camera"], fmt_date(r.get("loadedDateMillis")), f"{r.get('shotCount', 0)}/{r.get('totalFrames', 36)}"))
+        tree.pack(fill="both", expand=True)
+
+        def _bind():
+            sel = tree.selection()
+            if not sel:
+                messagebox.showinfo("提示", "请先选中一条手机拍摄记录。", parent=dlg)
+                return
+            phone_sid = sel[0]
+            new_sid = self.store.bind_phone_roll_to_local_folder(local_rec["syncId"], phone_sid)
+            self.selected_roll_id = new_sid
+            dlg.destroy()
+            messagebox.showinfo("匹配成功", "已将手机拍摄信息（相机、胶卷、笔记与帧级 GPS）绑定到该本地照片文件夹！")
+            self._refresh_view()
+
+        row = tk.Frame(card, bg=s.surface)
+        row.pack(fill="x", pady=(12, 0))
+        PicasaPillButton(row, text="确认绑定到此文件夹", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_bind).pack(side="left")
+        PicasaPillButton(row, text="去扫码同步新记录", variant="blue", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=lambda: (dlg.destroy(), self._switch_tab("sync"))).pack(side="left", padx=8)
+        PicasaPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
 
     def _link_folder_for_roll(self, rec: dict):
         chosen = filedialog.askdirectory(title=f"为「{rec['filmName']}」选择本地冲扫成片文件夹")
