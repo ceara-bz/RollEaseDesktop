@@ -457,6 +457,34 @@ def test_ui_zoom_pan_and_zero_flash():
             win.update()
             assert win._full_viewer_ui["zoom_cv"] is zc_full
             assert win._full_viewer_ui["root_box"] is root_before
+
+            # 4. P1-E: 实时搜索过滤不得销毁搜索输入框（保持键盘焦点）
+            search_ent_before = win._search_entry
+            win._search_var.set("roll")
+            win._apply_search_filter()
+            win.update()
+            assert win._search_entry is search_ent_before and search_ent_before.winfo_exists()
+
+            # 5. P0-A / P0-B / P1-C: 1060×680 最小尺寸实测几何不裁切（底栏、分栏底部信息区、顶条按钮全部在可视范围内）
+            win.geometry("1060x680")
+            win.deiconify()
+            win.update()
+            win_h = win.winfo_height()
+            assert win.dock.winfo_y() + win.dock.winfo_height() <= win_h + 2, (win.dock.winfo_y(), win.dock.winfo_height(), win_h)
+
+            win._set_view_mode("split")
+            win.update()
+            split_pane2 = [w for w in win.stage_host.winfo_children() if w.winfo_class() == "Panedwindow"][0]
+            rh2 = split_pane2.winfo_children()[1]
+            p_ui = rh2._preview_ui
+            assert p_ui["btn_box"].winfo_x() + p_ui["btn_box"].winfo_width() <= p_ui["bar"].winfo_width() + 2
+            assert p_ui["info"].winfo_y() + p_ui["info"].winfo_height() <= rh2.winfo_height() + 2
+
+            win._set_view_mode("full")
+            win.update()
+            f_ui = win._full_viewer_ui
+            assert f_ui["btn_grp"].winfo_x() + f_ui["btn_grp"].winfo_width() <= f_ui["top"].winfo_width() + 2
+            win.withdraw()
         finally:
             win._on_close()
 
