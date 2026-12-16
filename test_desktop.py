@@ -525,6 +525,16 @@ def test_ui_zoom_pan_and_zero_flash():
             assert win._full_side_collapsed is True
             win._toggle_full_side_panel()
             assert win._full_side_collapsed is False
+
+            # V0.2.7: 暗房模式也提供拍摄参数 HUD + 暗色侧栏参数预览；大/中/小界面模式切换正常
+            win._toggle_dark_slideshow()
+            win.update()
+            assert win._full_viewer_ui["hud_lbl"] is not None and win._full_viewer_ui["side_frame"] is not None
+            assert "IMG_" in win._full_viewer_ui["title_lbl"].cget("text")
+            win._set_ui_scale("large")
+            win._set_ui_scale("small")
+            win.update()
+            assert win.ui_scale == "small"
             win.withdraw()
         finally:
             win._on_close()
