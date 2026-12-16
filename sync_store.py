@@ -22,7 +22,7 @@ from typing import Any
 import piexif
 import requests
 
-APP_VERSION = "V0.1.3"
+APP_VERSION = "V0.1.4"
 SYNC_FORMAT_VERSION = 4
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -422,6 +422,63 @@ class DesktopStore:
             cur.execute("DELETE FROM load_records WHERE syncId = ?", (local_sync_id,))
         self.conn.commit()
         return phone_sync_id
+
+    def unbind_roll_folder(self, sync_id: str) -> None:
+        """解除某卷手机拍摄记录与本地文件夹的绑定（退回「未同步信息」，不删硬盘原图）。"""
+        ts = now_ms()
+        self.conn.execute(
+            "UPDATE load_records SET albumRelPath = NULL, updatedAtMillis = ? WHERE syncId = ?",
+            (ts, sync_id),
+        )
+        self.conn.commit()
+
+    def delete_roll_record(self, sync_id: str) -> None:
+        """从桌面端相册库移除该卷记录及关联帧级 EXIF 缓存（绝不删除硬盘上的任何原图文件）。"""
+        cur = self.conn.cursor()
+        row = cur.execute("SELECT remoteId FROM load_records WHERE syncId = ?", (sync_id,)).fetchone()
+        if row and row["remoteId"] is not None:
+            cur.execute("DELETE FROM frame_exif_logs WHERE recordId = ?", (row["remoteId"],))
+        cur.execute("DELETE FROM load_records WHERE syncId = ?", (sync_id,))
+        self.conn.commit()
+
+    # ---------------- 星标精选 & 非破坏性预览旋转（纯本地元数据，不改原图） ----------------
+
+    def get_starred_photos(self) -> set[str]:
+        raw = self.get_setting("starred_photos_json", "[]")
+        try:
+            return set(json.loads(raw or "[]"))
+        except Exception:
+            return set()
+
+    def toggle_photo_star(self, photo_path: Path) -> bool:
+        key = str(photo_path.resolve()).lower()
+        stars = self.get_starred_photos()
+        if key in stars:
+            stars.remove(key)
+            now_starred = False
+        else:
+            stars.add(key)
+            now_starred = True
+        self.set_setting("starred_photos_json", json.dumps(sorted(stars), ensure_ascii=False))
+        return now_starred
+
+    def get_photo_rotations(self) -> dict[str, int]:
+        raw = self.get_setting("photo_rotations_json", "{}")
+        try:
+            return {k: int(v) % 360 for k, v in json.loads(raw or "{}").items()}
+        except Exception:
+            return {}
+
+    def rotate_photo_preview(self, photo_path: Path, delta_deg: int) -> int:
+        key = str(photo_path.resolve()).lower()
+        rots = self.get_photo_rotations()
+        new_deg = (rots.get(key, 0) + int(delta_deg)) % 360
+        if new_deg == 0:
+            rots.pop(key, None)
+        else:
+            rots[key] = new_deg
+        self.set_setting("photo_rotations_json", json.dumps(rots, ensure_ascii=False))
+        return new_deg
 
     def update_record_note(self, sync_id: str, shoot_note: str):
         ts = now_ms()

@@ -189,7 +189,7 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
 
 def test_desktop_skins():
     from sync_store import APP_VERSION, classify_roll_bucket, extract_frame_shooting_specs
-    assert APP_VERSION == "V0.1.3"
+    assert APP_VERSION == "V0.1.4"
     assert len(DESKTOP_SKINS) == 1
     assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
     assert classify_roll_bucket({"syncId": "local-abc", "albumRelPath": "E:/a"}) == "unsynced_album"
@@ -247,6 +247,16 @@ def test_local_folder_import_and_phone_bind():
             assert recs_after[0]["filmName"] == "Kodak Portra 400"
             assert recs_after[0]["albumRelPath"] == str(roll_dir.resolve())
             assert len(store.get_frame_exif_for_record(recs_after[0])) == 1
+
+            # 测试标星、非破坏性旋转、解除绑定、从库移除（不删硬盘原图）
+            p1 = roll_dir / "IMG_0001.jpg"
+            assert store.toggle_photo_star(p1) is True
+            assert store.rotate_photo_preview(p1, 90) == 90
+            store.unbind_roll_folder("phone-roll-77")
+            assert store.get_load_records()[0]["albumRelPath"] is None
+            store.delete_roll_record("phone-roll-77")
+            assert len(store.get_load_records()) == 0
+            assert p1.exists()  # 确认硬盘原图完好无损
         finally:
             store.conn.close()
 

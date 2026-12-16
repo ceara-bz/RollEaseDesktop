@@ -44,7 +44,7 @@ PICASA_SKIN = DesktopSkin(
     title="Picasa 3 · 经典银白相册",
     is_dark=False,
     bg="#EFEFEF",
-    sidebar_bg="#F5F5F5",
+    sidebar_bg="#F3F3F3",       # 官方 Picasa3 constants.ui: alist_bgcolor=0xFFF3F3F3
     chrome_bg="#ECEDF0",
     surface="#FFFFFF",
     surface_alt="#E5E7EB",
@@ -52,7 +52,7 @@ PICASA_SKIN = DesktopSkin(
     specular="#FFFFFF",
     text="#22262C",
     muted="#646C78",
-    accent="#4A89DC",
+    accent="#25648B",           # 官方 Picasa3 constants.ui: alist_selcolor_win=0xFF25648B
     accent_text="#FFFFFF",
     accent_soft="#DCEAF9",
     led="#37A854",
