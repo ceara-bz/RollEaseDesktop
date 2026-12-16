@@ -160,6 +160,7 @@ class RollEaseDesktopApp(tk.Tk):
         self._filter_only_gps = False
         self._filter_only_linked = False
         self._filter_only_starred = False
+        self._filter_only_notes = False
         self._full_zoom: float = 0.0  # 0.0 = 适应窗口；>0 = 实际倍率（1.0 / 1.5 / 2.0）
         self._filmstrip_refs: list[ImageTk.PhotoImage] = []
         self._collapsed_sections: set[str] = set()
@@ -310,56 +311,11 @@ class RollEaseDesktopApp(tk.Tk):
         s = self.skin
         self._ui_refs.clear()
 
-        # 1. 顶部 Picasa 3 银白细工具条（52px，大图标宽松排布不粘连）
-        top_bar = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=52, padx=12)
-        top_bar.pack(side="top", fill="x")
-        top_bar.pack_propagate(False)
-
-        # 左：「导入照片」Picasa 核心入口（支持导入单卷或整个冲扫成片总目录）+ 视图小胶囊
-        PicasaPillButton(
-            top_bar, text="导入照片文件夹", icon=self.assets.get_picasa_icon("roll_folder", 20),
-            variant="green", command=self._import_local_photo_folder, height=34, radius=8, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.chrome_bg,
-        ).pack(side="left", pady=8)
-
-        tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
-
-        # Picasa 3 标志性相连分段视图切换栏（相册 | GPS | 库存 | 相机 | 同步）
-        PicasaSegmentedBar(
-            top_bar,
-            items=[
-                ("albums", "相册", self.assets.get_picasa_icon("roll_folder", 18), self.current_tab == "albums", lambda: self._switch_tab("albums")),
-                ("gps", "GPS", self.assets.get_picasa_icon("gps", 18), self.current_tab == "gps", lambda: self._switch_tab("gps")),
-                ("stock", "库存", self.assets.get_picasa_icon("film_stock", 18), self.current_tab == "stock", lambda: self._switch_tab("stock")),
-                ("cameras", "相机", self.assets.get_picasa_icon("camera", 18), self.current_tab == "cameras", lambda: self._switch_tab("cameras")),
-                ("sync", "同步", self.assets.get_picasa_icon("sync", 18), self.current_tab == "sync", lambda: self._switch_tab("sync")),
-            ],
-            height=34,
-            radius=6,
-            parent_bg=s.chrome_bg,
-        ).pack(side="left", pady=8)
-
-        # 中：Picasa 3 相连筛选分段条（★ 星标 | 📍 有GPS | 📂 已关联）
-        tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
-        tk.Label(top_bar, text="筛选", font=("Microsoft YaHei UI", 9), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 6))
-        PicasaSegmentedBar(
-            top_bar,
-            items=[
-                ("star", "⭐ 星标", None, self._filter_only_starred, self._toggle_filter_starred),
-                ("gps", "有GPS", self.assets.get_picasa_icon("gps", 16), self._filter_only_gps, self._toggle_filter_gps),
-                ("linked", "已关联", self.assets.get_picasa_icon("roll_folder", 16), self._filter_only_linked, self._toggle_filter_linked),
-            ],
-            height=32,
-            radius=6,
-            parent_bg=s.chrome_bg,
-        ).pack(side="left", pady=9)
-
-        # 右：Picasa 标志性宽白搜索框
-        search_box = tk.Frame(top_bar, bg="#FFFFFF", highlightbackground="#A9B0BA", highlightthickness=1, padx=8, pady=4)
-        search_box.pack(side="right", pady=9, padx=(8, 2))
-        tk.Label(search_box, text="🔍", font=("Segoe UI Emoji", 9), bg="#FFFFFF", fg=s.muted).pack(side="left")
-        ent = tk.Entry(search_box, textvariable=self._search_var, width=22, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg=s.text, relief="flat")
-        ent.pack(side="left", padx=(4, 2))
-        ent.bind("<Return>", lambda _e: self._refresh_view())
+        # 1. 顶部 Picasa 3 经典工具条（左侧导入+视图分段；右侧「过滤器」叠排+宽白搜索框，1:1 还原 Picasa 3 顶栏）
+        self.top_bar = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=54, padx=10)
+        self.top_bar.pack(side="top", fill="x")
+        self.top_bar.pack_propagate(False)
+        self._populate_top_bar()
 
         # 2. 中部左右双沉孔立体框架（Picasa 3 标志性 6px 银灰槽沟 + 双内阴影框）
         mid_shell = tk.Frame(self, bg="#E6E8EC", padx=6, pady=6)
@@ -456,17 +412,80 @@ class RollEaseDesktopApp(tk.Tk):
 
         self._build_picasa_left_tree()
 
+    def _populate_top_bar(self):
+        """1:1 Picasa 3 顶栏：左侧「导入」+ 相连视图分段；右侧「过滤器」小标题+迷你筛选条紧邻宽白搜索框。"""
+        s = self.skin
+        for w in self.top_bar.winfo_children():
+            w.destroy()
+
+        # 左：经典银白「导入」胶囊按钮 + 视图分段栏
+        PicasaPillButton(
+            self.top_bar, text="导入照片", icon=self.assets.get_picasa_icon("roll_folder", 18),
+            variant="silver", command=self._import_local_photo_folder, height=32, radius=6,
+            font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.chrome_bg,
+        ).pack(side="left", pady=10)
+
+        tk.Frame(self.top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=8, pady=14)
+
+        PicasaSegmentedBar(
+            self.top_bar,
+            items=[
+                ("albums", "相册", self.assets.get_picasa_icon("roll_folder", 18), self.current_tab == "albums", lambda: self._switch_tab("albums")),
+                ("gps", "GPS", self.assets.get_picasa_icon("gps", 18), self.current_tab == "gps", lambda: self._switch_tab("gps")),
+                ("stock", "库存", self.assets.get_picasa_icon("film_stock", 18), self.current_tab == "stock", lambda: self._switch_tab("stock")),
+                ("cameras", "相机", self.assets.get_picasa_icon("camera", 18), self.current_tab == "cameras", lambda: self._switch_tab("cameras")),
+                ("sync", "同步", self.assets.get_picasa_icon("sync", 18), self.current_tab == "sync", lambda: self._switch_tab("sync")),
+            ],
+            height=32,
+            radius=6,
+            parent_bg=s.chrome_bg,
+        ).pack(side="left", pady=10)
+
+        # 右侧组合：宽白搜索框在最右，紧邻左侧是 Picasa 标志性的「过滤器」叠排筛选条
+        search_box = tk.Frame(self.top_bar, bg="#FFFFFF", highlightbackground="#A9B0BA", highlightthickness=1, padx=8, pady=4)
+        search_box.pack(side="right", pady=10, padx=(8, 2))
+        tk.Label(search_box, text="🔍", font=("Segoe UI Emoji", 9), bg="#FFFFFF", fg=s.muted).pack(side="left")
+        ent = tk.Entry(search_box, textvariable=self._search_var, width=28, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg=s.text, relief="flat")
+        ent.pack(side="left", padx=(4, 2))
+        ent.bind("<Return>", lambda _e: self._refresh_view())
+
+        # 紧挨搜索框左侧：Picasa 3「过滤器」小字在上方，下面紧贴相连的筛选图标条
+        flt_wrap = tk.Frame(self.top_bar, bg=s.chrome_bg)
+        flt_wrap.pack(side="right", pady=(2, 4), padx=(6, 4))
+        tk.Label(flt_wrap, text="过滤器", font=("Microsoft YaHei UI", 7), bg=s.chrome_bg, fg="#7A828E").pack(anchor="w", padx=2)
+        PicasaSegmentedBar(
+            flt_wrap,
+            items=[
+                ("star", "★ 星标", None, self._filter_only_starred, self._toggle_filter_starred),
+                ("gps", "GPS", self.assets.get_picasa_icon("gps", 14), self._filter_only_gps, self._toggle_filter_gps),
+                ("notes", "笔记", None, self._filter_only_notes, self._toggle_filter_notes),
+                ("linked", "已关联", self.assets.get_picasa_icon("roll_folder", 14), self._filter_only_linked, self._toggle_filter_linked),
+            ],
+            height=26,
+            radius=5,
+            font=("Microsoft YaHei UI", 8),
+            parent_bg=s.chrome_bg,
+        ).pack(anchor="w")
+
     def _toggle_filter_gps(self):
         self._filter_only_gps = not self._filter_only_gps
-        self._rebuild_all()
+        self._populate_top_bar()
+        self._refresh_view()
 
     def _toggle_filter_linked(self):
         self._filter_only_linked = not self._filter_only_linked
-        self._rebuild_all()
+        self._populate_top_bar()
+        self._refresh_view()
 
     def _toggle_filter_starred(self):
         self._filter_only_starred = not self._filter_only_starred
-        self._rebuild_all()
+        self._populate_top_bar()
+        self._refresh_view()
+
+    def _toggle_filter_notes(self):
+        self._filter_only_notes = not self._filter_only_notes
+        self._populate_top_bar()
+        self._refresh_view()
 
     def _load_preview_pil(self, path: Path) -> Image.Image:
         """按非破坏性旋转缓存加载预览图（绝不改写磁盘原图）。"""
@@ -580,6 +599,8 @@ class RollEaseDesktopApp(tk.Tk):
             g_cnt = sum(1 for e in exifs if e.get("latitude") is not None and e.get("longitude") is not None)
             if self._filter_only_gps and g_cnt == 0:
                 continue
+            if self._filter_only_notes and not (r.get("shootNote") or "").strip():
+                continue
             if self._filter_only_linked and not r.get("albumRelPath"):
                 continue
             if q and q not in r["filmName"].lower() and q not in r["camera"].lower() and q not in (r.get("shootNote") or "").lower():
@@ -662,6 +683,8 @@ class RollEaseDesktopApp(tk.Tk):
 
     def _switch_tab(self, tab_id: str):
         self.current_tab = tab_id
+        if hasattr(self, "top_bar"):
+            self._populate_top_bar()
         for w in self.stage_host.winfo_children():
             w.destroy()
         self._thumb_refs.clear()
