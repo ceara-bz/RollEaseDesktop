@@ -1,0 +1,239 @@
+# -*- coding: utf-8 -*-
+"""RollEase Desktop V0.7.31 自动化回归测试（Sync v4 + 原子 EXIF/GPS 写入 + 错位拦截 + 异常跳过 + 并发 LAN 同步 + PIN 防爆破）。"""
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import piexif
+from PIL import Image
+
+from glass_theme import DESKTOP_SKINS
+from lan_sync import LanSyncServer
+from sync_store import (
+    DesktopStore,
+    _deg_to_dms_rational,
+    export_roll_gpx,
+    import_exif_csv_for_record,
+    preview_roll_exif_mapping,
+    write_roll_exif,
+)
+
+
+def test_sync_v4_and_gps_exif():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        store = DesktopStore(tmp_dir / "test.db")
+        try:
+            # 1. 合并带 frameExifLogs 的 v4 备份
+            v4 = {
+                "formatVersion": 4,
+                "app": "FilmStock",
+                "cameras": [{"id": 1, "name": "Nikon F3", "format": "135", "createdAtMillis": 1765000000000}],
+                "films": [{
+                    "id": 1, "name": "Kodak Portra 400", "format": "135",
+                    "storedDateMillis": 1765000000000, "expiryDateMillis": 1800000000000,
+                    "location": "冰箱", "addedAtMillis": 1765000000000, "status": 0,
+                }],
+                "loadRecords": [{
+                    "id": 7, "filmId": 1, "filmName": "Kodak Portra 400",
+                    "expiryDateMillis": 1800000000000, "loadedDateMillis": 1765600000000,
+                    "camera": "Nikon F3", "finished": True, "shotCount": 2, "totalFrames": 36,
+                    "pushPull": "+1", "shootNote": "[12/14 · 第1张 | 50mm · f/2.8 · 1/250s · ISO400] Shinjuku",
+                    "syncId": "load-7", "updatedAtMillis": 1765605000000,
+                }],
+                "frameExifLogs": [
+                    {"recordId": 7, "frame": 1, "timestampMs": 1765600100000, "latitude": 35.689487, "longitude": 139.691706, "camera": "Nikon F3", "note": "Tokyo"},
+                    {"recordId": 7, "frame": 2, "timestampMs": 1765603700000, "latitude": -33.868820, "longitude": -151.209290, "camera": "Leica M6", "note": "Harbor"},
+                ],
+            }
+            summary = store.merge_v4_dict(v4)
+            assert summary["records"] == 1 and summary["exif_frames"] == 2, summary
+
+            # 2. 兼容无 frameExifLogs 的 v3 备份（不清空已有 GPS 帧）
+            v3 = {"formatVersion": 3, "app": "FilmStock", "cameras": [], "films": [], "loadRecords": []}
+            summary2 = store.merge_v4_dict(v3)
+            assert summary2["exif_frames"] == 2, summary2
+
+            # 3. 真实原子写入 JPG EXIF + GPS 并回读校验
+            photo_dir = tmp_dir / "roll_01"
+            photo_dir.mkdir()
+            for name in ("01.jpg", "02.jpg"):
+                Image.new("RGB", (64, 48), (120, 130, 140)).save(photo_dir / name, "JPEG")
+
+            rec = store.get_load_records()[0]
+            exif_entries = store.get_frame_exif_for_record(rec)
+            prev = preview_roll_exif_mapping(photo_dir, exif_entries)
+            assert prev["jpg_count"] == 2 and not prev["mismatch"], prev
+
+            written, gps_written, skipped, failed = write_roll_exif(photo_dir, rec, exif_entries)
+            assert (written, gps_written, skipped, failed) == (2, 2, 0, 0), (written, gps_written, skipped, failed)
+            # 确保没有残留 .tmp 文件
+            assert not list(photo_dir.glob("*.tmp"))
+
+            ex1 = piexif.load(str(photo_dir / "01.jpg"))
+            assert ex1["0th"][piexif.ImageIFD.Model] == b"Nikon F3"
+            assert ex1["GPS"][piexif.GPSIFD.GPSLatitudeRef] == b"N"
+            assert ex1["GPS"][piexif.GPSIFD.GPSLongitudeRef] == b"E"
+            assert piexif.ExifIFD.DateTimeOriginal in ex1["Exif"]
+
+            ex2 = piexif.load(str(photo_dir / "02.jpg"))
+            assert ex2["0th"][piexif.ImageIFD.Model] == b"Leica M6"
+            assert ex2["GPS"][piexif.GPSIFD.GPSLatitudeRef] == b"S"
+            assert ex2["GPS"][piexif.GPSIFD.GPSLongitudeRef] == b"W"
+
+            # 4. 张数与帧数不一致时必须拒绝静默错标（P0-2）
+            Image.new("RGB", (64, 48), (10, 20, 30)).save(photo_dir / "03.jpg", "JPEG")
+            try:
+                write_roll_exif(photo_dir, rec, exif_entries)
+                raise AssertionError("Expected ValueError on photo/frame mismatch")
+            except ValueError:
+                pass
+
+            # 5. EXIF 损坏的 JPG 必须跳过且不改写原文件（P1-1）
+            bad_dir = tmp_dir / "bad_roll"
+            bad_dir.mkdir()
+            bad_jpg = bad_dir / "01.jpg"
+            raw_corrupt = b"\xff\xd8\xff\xe1\x00\x10Exif\x00\x00CORRUPT_HEADER\xff\xd9"
+            bad_jpg.write_bytes(raw_corrupt)
+            w_bad, g_bad, s_bad, f_bad = write_roll_exif(bad_dir, rec, [])
+            assert (w_bad, g_bad, s_bad, f_bad) == (0, 0, 1, 0), (w_bad, g_bad, s_bad, f_bad)
+            assert bad_jpg.read_bytes() == raw_corrupt
+
+            # 6. DMS 60 秒进位边界校验（P2-3）
+            d, m, s = _deg_to_dms_rational(35.99999999)
+            assert d == (36, 1) and m == (0, 1) and s == (0, 10000), (d, m, s)
+
+            # 7. GPX 导出与 CSV 导入闭环
+            gpx = export_roll_gpx(rec, exif_entries)
+            assert '<wpt lat="35.689487" lon="139.691706">' in gpx and "</gpx>" in gpx
+
+            csv_path = tmp_dir / "roll.csv"
+            csv_path.write_text(
+                "SourceFile,Frame,DateTimeOriginal,GPSLatitude,GPSLatitudeRef,GPSLongitude,GPSLongitudeRef,Model,Film,PushPull,UserComment\n"
+                "frame_03.jpg,3,2026:12:14 02:30:00,31.230416,N,121.473701,E,Nikon F3,Kodak Portra 400,+1,Bund\n",
+                encoding="utf-8",
+            )
+            imported = import_exif_csv_for_record(csv_path, 7)
+            assert len(imported) == 1 and imported[0]["frame"] == 3 and abs(imported[0]["latitude"] - 31.230416) < 1e-6
+        finally:
+            store.conn.close()
+
+
+def test_lan_sync_server_concurrency_and_pin_lockout():
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "lan.db"
+        srv = LanSyncServer(db_path=db, port=0, bind_host="127.0.0.1")
+        url, orig_pin = srv.start()
+        try:
+            # 1. 连续 5 次错误 PIN 必须触发 403 且自动重置 PIN（P1-2）
+            for i in range(LanSyncServer.MAX_PIN_FAILURES):
+                # 清除本测试中 IP 退避时间戳以快速测满 5 次重置
+                srv._ip_backoff_until.clear()
+                req_bad = urllib.request.Request(
+                    f"{url}/api/sync",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "X-RollEase-Pin": "000000"},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                    raise AssertionError("Expected 403 for invalid PIN")
+                except urllib.error.HTTPError as e:
+                    assert e.code == 403, e.code
+            assert srv.pin != orig_pin and srv.fail_count.get("127.0.0.1", 0) == 0
+            # 验证按 IP 隔离：另一 IP 的计数不受 127.0.0.1 失败影响
+            assert srv.fail_count.get("192.168.1.99", 0) == 0
+            srv._ip_backoff_until.clear()
+            active_pin = srv.pin
+
+            # 2. 两台设备并发上传（验证 WAL + busy_timeout 不锁库，P1-3 / P2-5）
+            def _upload_cam(cam_name: str, rec_id: int) -> int:
+                payload = json.dumps({
+                    "formatVersion": 4,
+                    "app": "FilmStock",
+                    "cameras": [{"id": rec_id, "name": cam_name, "format": "135", "createdAtMillis": 1765000000000 + rec_id}],
+                    "films": [],
+                    "loadRecords": [],
+                    "frameExifLogs": [{"recordId": rec_id, "frame": 1, "timestampMs": 1765600000000, "latitude": 35.0, "longitude": 135.0, "camera": cam_name}],
+                }).encode("utf-8")
+                req_ok = urllib.request.Request(
+                    f"{url}/api/sync",
+                    data=payload,
+                    headers={"Content-Type": "application/json", "X-RollEase-Pin": active_pin},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_ok, timeout=10) as resp:
+                    return resp.status
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f1 = pool.submit(_upload_cam, "Olympus OM-1", 11)
+                f2 = pool.submit(_upload_cam, "Nikon F3", 12)
+                assert f1.result() == 200 and f2.result() == 200
+
+            # 验证两台设备数据都已完整落盘
+            check_store = DesktopStore(db)
+            try:
+                cam_names = {c["name"] for c in check_store.get_cameras()}
+                assert {"Olympus OM-1", "Nikon F3"}.issubset(cam_names), cam_names
+                assert len(check_store.get_all_frame_exif_logs()) == 2
+            finally:
+                check_store.conn.close()
+        finally:
+            srv.stop()
+
+
+def test_desktop_skins():
+    from sync_store import APP_VERSION
+    assert APP_VERSION == "V0.1.0"
+    assert len(DESKTOP_SKINS) == 1
+    assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
+
+
+def test_gps_workbench_and_gpx_import():
+    from sync_store import import_gpx_for_record, parse_gps_text
+
+    assert parse_gps_text("35.6762, 139.6503") == (35.6762, 139.6503)
+    assert parse_gps_text("https://maps.google.com/@31.2304,121.4737,15z") == (31.2304, 121.4737)
+    assert parse_gps_text("33.8688°S, 151.2093°E") == (-33.8688, 151.2093)
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        gpx = tmp / "tokyo.gpx"
+        gpx.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">'
+            '<wpt lat="35.6895" lon="139.6917"><name>Shinjuku</name></wpt>'
+            '<wpt lat="35.6580" lon="139.7016"><name>Shibuya</name></wpt>'
+            '</gpx>',
+            encoding="utf-8",
+        )
+        entries = import_gpx_for_record(gpx, record_id=42, total_frames=36, camera="Nikon F3")
+        assert len(entries) == 2
+        assert entries[0]["frame"] == 1 and entries[0]["latitude"] == 35.6895
+        assert entries[1]["frame"] == 2 and entries[1]["note"] == "Shibuya"
+
+        store = DesktopStore(tmp / "gps.db")
+        try:
+            n = store.batch_set_roll_gps(42, 1, 3, 35.6762, 139.6503, camera="Nikon F3")
+            assert n == 3
+            store.set_frame_gps(42, 2, 31.2304, 121.4737, camera="Nikon F3")
+            store.clear_frame_gps(42, 3)
+            rows = {e["frame"]: e for e in store.get_all_frame_exif_logs() if e["recordId"] == 42}
+            assert rows[1]["latitude"] == 35.6762
+            assert rows[2]["latitude"] == 31.2304
+            assert rows[3]["latitude"] is None
+        finally:
+            store.conn.close()
+
+
+if __name__ == "__main__":
+    test_desktop_skins()
+    test_gps_workbench_and_gpx_import()
+    test_sync_v4_and_gps_exif()
+    test_lan_sync_server_concurrency_and_pin_lockout()
+    print("RollEaseDesktop tests: ALL 4 SUITES (VISTA AERO, GPS WORKBENCH/GPX, ATOMIC EXIF, LAN SYNC) PASSED")

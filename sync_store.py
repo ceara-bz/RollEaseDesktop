@@ -1,0 +1,1012 @@
+# -*- coding: utf-8 -*-
+"""
+RollEase Desktop V0.6.0 — 本地 SQLite 存储、Sync v4 双向合并引擎、WebDAV 同步、
+帧号笔记解析与胶片 EXIF 批量写入模块。
+完全兼容 Android 端 V0.6.0 Sync Protocol v4 JSON。
+"""
+from __future__ import annotations
+
+import csv
+import datetime
+import json
+import os
+import re
+import shutil
+import sqlite3
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import piexif
+import requests
+
+APP_VERSION = "V0.1.0"
+SYNC_FORMAT_VERSION = 4
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "rollease_desktop.db"
+FILM_ICON_DIR = Path(r"E:\DEEPSEEK\不焦虑\FilmStock\app\src\main\res\drawable-nodpi")
+
+PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+_SCHEMA_LOCK = threading.Lock()
+
+
+class DesktopStore:
+    def __init__(self, db_path: Path = DB_PATH):
+        self.db_path = db_path
+        self.conn = sqlite3.connect(str(db_path), timeout=10.0)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA busy_timeout=8000")
+        with _SCHEMA_LOCK:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self._init_schema()
+
+    def _init_schema(self):
+        c = self.conn.cursor()
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS films (
+                syncId TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                format TEXT,
+                storedDateMillis INTEGER NOT NULL,
+                expiryDateMillis INTEGER NOT NULL,
+                location TEXT NOT NULL,
+                note TEXT,
+                addedAtMillis INTEGER NOT NULL,
+                status INTEGER NOT NULL DEFAULT 0,
+                purchasePrice REAL,
+                updatedAtMillis INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS cameras (
+                syncId TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                format TEXT NOT NULL DEFAULT '135',
+                note TEXT,
+                logoKey TEXT,
+                createdAtMillis INTEGER NOT NULL,
+                updatedAtMillis INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS load_records (
+                syncId TEXT PRIMARY KEY,
+                filmId INTEGER NOT NULL DEFAULT 0,
+                filmName TEXT NOT NULL,
+                expiryDateMillis INTEGER NOT NULL,
+                loadedDateMillis INTEGER NOT NULL,
+                camera TEXT NOT NULL,
+                finished INTEGER NOT NULL DEFAULT 0,
+                finishedDateMillis INTEGER,
+                createdAtMillis INTEGER NOT NULL,
+                stage INTEGER NOT NULL DEFAULT 0,
+                labName TEXT,
+                sentToLabDateMillis INTEGER,
+                processType TEXT,
+                developCost REAL,
+                shotCount INTEGER NOT NULL DEFAULT 0,
+                totalFrames INTEGER NOT NULL DEFAULT 36,
+                pushPull TEXT,
+                shootNote TEXT,
+                filmPrice REAL,
+                updatedAtMillis INTEGER NOT NULL,
+                albumRelPath TEXT,
+                filmFormat TEXT,
+                remoteId INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS kv_settings (
+                k TEXT PRIMARY KEY,
+                v TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS frame_exif_logs (
+                recordId INTEGER NOT NULL,
+                frame INTEGER NOT NULL,
+                timestampMs INTEGER NOT NULL DEFAULT 0,
+                latitude REAL,
+                longitude REAL,
+                camera TEXT NOT NULL DEFAULT '',
+                note TEXT,
+                PRIMARY KEY (recordId, frame)
+            );
+            """
+        )
+        # 兼容旧库平滑迁移：补充 filmFormat / remoteId 字段（幂等防并发重复加列）
+        existing_cols = {r["name"] for r in c.execute("PRAGMA table_info(load_records)").fetchall()}
+        if "filmFormat" not in existing_cols:
+            try:
+                c.execute("ALTER TABLE load_records ADD COLUMN filmFormat TEXT")
+            except sqlite3.OperationalError:
+                pass
+        if "remoteId" not in existing_cols:
+            try:
+                c.execute("ALTER TABLE load_records ADD COLUMN remoteId INTEGER")
+            except sqlite3.OperationalError:
+                pass
+        self.conn.commit()
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        row = self.conn.execute("SELECT v FROM kv_settings WHERE k = ?", (key,)).fetchone()
+        return row["v"] if row else default
+
+    def set_setting(self, key: str, value: str):
+        self.conn.execute(
+            "INSERT INTO kv_settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+            (key, value),
+        )
+        self.conn.commit()
+
+    def get_films(self, in_stock_only: bool = True) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM films"
+        if in_stock_only:
+            sql += " WHERE status = 0"
+        sql += " ORDER BY expiryDateMillis ASC"
+        return [dict(r) for r in self.conn.execute(sql).fetchall()]
+
+    def get_cameras(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM cameras ORDER BY createdAtMillis DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def get_load_records(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM load_records ORDER BY COALESCE(finishedDateMillis, loadedDateMillis) DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_all_frame_exif_logs(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM frame_exif_logs ORDER BY recordId ASC, frame ASC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_frame_exif_for_record(self, record: dict[str, Any]) -> list[dict[str, Any]]:
+        rid = record.get("remoteId")
+        if rid is None:
+            return []
+        rows = self.conn.execute(
+            "SELECT * FROM frame_exif_logs WHERE recordId = ? ORDER BY frame ASC",
+            (int(rid),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_frame_exif_entries(self, entries: list[dict[str, Any]]) -> int:
+        cur = self.conn.cursor()
+        changed = 0
+        for e in entries:
+            rid = int(e.get("recordId", -1))
+            frame = int(e.get("frame", 0))
+            if rid < 0 or frame <= 0:
+                continue
+            ts = int(e.get("timestampMs") or 0)
+            lat = e.get("latitude")
+            lon = e.get("longitude")
+            cam = (e.get("camera") or "").strip()
+            note = (e.get("note") or "").strip() or None
+            existing = cur.execute(
+                "SELECT timestampMs FROM frame_exif_logs WHERE recordId = ? AND frame = ?",
+                (rid, frame),
+            ).fetchone()
+            if existing is None or ts >= int(existing["timestampMs"]):
+                cur.execute(
+                    """
+                    INSERT INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note)
+                    VALUES(?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(recordId, frame) DO UPDATE SET
+                        timestampMs=excluded.timestampMs,
+                        latitude=excluded.latitude,
+                        longitude=excluded.longitude,
+                        camera=excluded.camera,
+                        note=excluded.note
+                    """,
+                    (rid, frame, ts, lat, lon, cam, note),
+                )
+                changed += 1
+        self.conn.commit()
+        return changed
+
+    def set_frame_gps(
+        self,
+        record_id: int,
+        frame: int,
+        latitude: float,
+        longitude: float,
+        camera: str = "",
+        timestamp_ms: int | None = None,
+        note: str | None = None,
+    ) -> None:
+        """写入或更新单帧 GPS 坐标（保留该帧原有的拍摄时间/备注）。"""
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT timestampMs, camera, note FROM frame_exif_logs WHERE recordId = ? AND frame = ?",
+            (int(record_id), int(frame)),
+        ).fetchone()
+        ts = timestamp_ms if timestamp_ms is not None else (row["timestampMs"] if row else now_ms())
+        cam = camera or (row["camera"] if row else "")
+        final_note = note if note is not None else (row["note"] if row else None)
+        cur.execute(
+            """
+            INSERT INTO frame_exif_logs(recordId, frame, timestampMs, latitude, longitude, camera, note)
+            VALUES(?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(recordId, frame) DO UPDATE SET
+                timestampMs=excluded.timestampMs,
+                latitude=excluded.latitude,
+                longitude=excluded.longitude,
+                camera=CASE WHEN excluded.camera != '' THEN excluded.camera ELSE frame_exif_logs.camera END,
+                note=COALESCE(excluded.note, frame_exif_logs.note)
+            """,
+            (int(record_id), int(frame), int(ts), float(latitude), float(longitude), cam, final_note),
+        )
+        self.conn.commit()
+
+    def batch_set_roll_gps(
+        self,
+        record_id: int,
+        frame_start: int,
+        frame_end: int,
+        latitude: float,
+        longitude: float,
+        camera: str = "",
+    ) -> int:
+        """为整卷或指定帧区间（含首尾）批量写入 GPS 坐标。"""
+        lo = max(1, min(int(frame_start), int(frame_end)))
+        hi = max(lo, int(frame_end))
+        count = 0
+        for fno in range(lo, hi + 1):
+            self.set_frame_gps(record_id, fno, latitude, longitude, camera=camera)
+            count += 1
+        return count
+
+    def clear_frame_gps(self, record_id: int, frame: int) -> None:
+        """清除单帧 GPS 坐标（保留拍摄时间与备注）。"""
+        self.conn.execute(
+            "UPDATE frame_exif_logs SET latitude = NULL, longitude = NULL WHERE recordId = ? AND frame = ?",
+            (int(record_id), int(frame)),
+        )
+        self.conn.commit()
+
+    def set_record_album_path(self, sync_id: str, rel_or_abs_path: str):
+        ts = now_ms()
+        self.conn.execute(
+            "UPDATE load_records SET albumRelPath = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (rel_or_abs_path, ts, sync_id),
+        )
+        self.conn.commit()
+
+    def update_record_note(self, sync_id: str, shoot_note: str):
+        ts = now_ms()
+        self.conn.execute(
+            "UPDATE load_records SET shootNote = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (shoot_note.strip() or None, ts, sync_id),
+        )
+        self.conn.commit()
+
+    def resolve_album_dir(self, album_rel_path: str | None) -> Path | None:
+        if not album_rel_path:
+            return None
+        p = Path(album_rel_path)
+        if p.is_absolute():
+            return p if p.exists() else None
+        root = self.get_setting("album_root", "")
+        if root:
+            cand = Path(root) / p
+            if cand.exists():
+                return cand
+        return None
+
+    # ---------------- Sync v4 JSON 导出与双向合并 ----------------
+
+    def build_v4_json_dict(self) -> dict[str, Any]:
+        films = self.get_films(in_stock_only=False)
+        cameras = self.get_cameras()
+        records = self.get_load_records()
+        favs = json.loads(self.get_setting("favorites_json", "[]") or "[]")
+        return {
+            "formatVersion": SYNC_FORMAT_VERSION,
+            "app": "FilmStock",
+            "appVersion": f"Desktop {APP_VERSION}",
+            "exportedAtMillis": now_ms(),
+            "settings": {
+                "thresholdDays": int(self.get_setting("thresholdDays", "30") or 30),
+                "remindersEnabled": self.get_setting("remindersEnabled", "1") == "1",
+                "favorites": favs,
+            },
+            "cameras": [
+                {
+                    "id": idx + 1,
+                    "name": c["name"],
+                    "format": c["format"],
+                    "note": c["note"],
+                    "logoKey": c["logoKey"],
+                    "createdAtMillis": c["createdAtMillis"],
+                    "syncId": c["syncId"],
+                    "updatedAtMillis": c["updatedAtMillis"],
+                }
+                for idx, c in enumerate(cameras)
+            ],
+            "films": [
+                {
+                    "id": idx + 1,
+                    "name": f["name"],
+                    "format": f["format"],
+                    "storedDateMillis": f["storedDateMillis"],
+                    "expiryDateMillis": f["expiryDateMillis"],
+                    "location": f["location"],
+                    "note": f["note"],
+                    "iconBase64": None,
+                    "addedAtMillis": f["addedAtMillis"],
+                    "status": f["status"],
+                    "purchasePrice": f["purchasePrice"],
+                    "syncId": f["syncId"],
+                    "updatedAtMillis": f["updatedAtMillis"],
+                }
+                for idx, f in enumerate(films)
+            ],
+            "loadRecords": [
+                {
+                    "id": int(r["remoteId"]) if r.get("remoteId") is not None else (idx + 1),
+                    "filmId": r["filmId"],
+                    "filmName": r["filmName"],
+                    "expiryDateMillis": r["expiryDateMillis"],
+                    "loadedDateMillis": r["loadedDateMillis"],
+                    "camera": r["camera"],
+                    "finished": bool(r["finished"]),
+                    "finishedDateMillis": r["finishedDateMillis"],
+                    "createdAtMillis": r["createdAtMillis"],
+                    "stage": r["stage"],
+                    "labName": r["labName"],
+                    "sentToLabDateMillis": r["sentToLabDateMillis"],
+                    "processType": r["processType"],
+                    "developCost": r["developCost"],
+                    "shotCount": r["shotCount"],
+                    "totalFrames": r["totalFrames"],
+                    "pushPull": r["pushPull"],
+                    "shootNote": r["shootNote"],
+                    "filmPrice": r["filmPrice"],
+                    "syncId": r["syncId"],
+                    "updatedAtMillis": r["updatedAtMillis"],
+                    "albumRelPath": r["albumRelPath"],
+                    "filmFormat": r.get("filmFormat"),
+                }
+                for idx, r in enumerate(records)
+            ],
+            "frameExifLogs": [
+                {
+                    "recordId": e["recordId"],
+                    "frame": e["frame"],
+                    "timestampMs": e["timestampMs"],
+                    "latitude": e["latitude"],
+                    "longitude": e["longitude"],
+                    "camera": e["camera"],
+                    **({"note": e["note"]} if e.get("note") else {}),
+                }
+                for e in self.get_all_frame_exif_logs()
+            ],
+        }
+
+    def merge_v4_dict(self, data: dict[str, Any]) -> dict[str, int]:
+        """Last-Write-Wins 按 syncId 双向合并，同时保护本地 albumRelPath。"""
+        cur = self.conn.cursor()
+
+        # 1. Cameras
+        for c in data.get("cameras", []):
+            sid = (c.get("syncId") or "").strip() or f"cam-{c.get('id', 0)}-{c.get('createdAtMillis', 0)}"
+            upd = int(c.get("updatedAtMillis") or c.get("createdAtMillis") or now_ms())
+            existing = cur.execute("SELECT updatedAtMillis FROM cameras WHERE syncId = ?", (sid,)).fetchone()
+            if existing is None or upd >= existing["updatedAtMillis"]:
+                cur.execute(
+                    """
+                    INSERT INTO cameras(syncId, name, format, note, logoKey, createdAtMillis, updatedAtMillis)
+                    VALUES(?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(syncId) DO UPDATE SET
+                        name=excluded.name, format=excluded.format, note=excluded.note,
+                        logoKey=excluded.logoKey, updatedAtMillis=excluded.updatedAtMillis
+                    """,
+                    (
+                        sid,
+                        c["name"],
+                        c.get("format") or "135",
+                        c.get("note"),
+                        c.get("logoKey"),
+                        int(c.get("createdAtMillis") or now_ms()),
+                        upd,
+                    ),
+                )
+
+        # 2. Films
+        for f in data.get("films", []):
+            sid = (f.get("syncId") or "").strip() or f"film-{f.get('id', 0)}-{f.get('addedAtMillis', 0)}"
+            upd = int(f.get("updatedAtMillis") or f.get("addedAtMillis") or now_ms())
+            existing = cur.execute("SELECT updatedAtMillis FROM films WHERE syncId = ?", (sid,)).fetchone()
+            if existing is None or upd >= existing["updatedAtMillis"]:
+                cur.execute(
+                    """
+                    INSERT INTO films(syncId, name, format, storedDateMillis, expiryDateMillis, location,
+                                      note, addedAtMillis, status, purchasePrice, updatedAtMillis)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(syncId) DO UPDATE SET
+                        name=excluded.name, format=excluded.format, storedDateMillis=excluded.storedDateMillis,
+                        expiryDateMillis=excluded.expiryDateMillis, location=excluded.location,
+                        note=excluded.note, status=excluded.status, purchasePrice=excluded.purchasePrice,
+                        updatedAtMillis=excluded.updatedAtMillis
+                    """,
+                    (
+                        sid,
+                        f["name"],
+                        f.get("format"),
+                        int(f["storedDateMillis"]),
+                        int(f["expiryDateMillis"]),
+                        f.get("location") or "冰箱",
+                        f.get("note"),
+                        int(f.get("addedAtMillis") or now_ms()),
+                        int(f.get("status", 0)),
+                        f.get("purchasePrice"),
+                        upd,
+                    ),
+                )
+
+        # 3. Load Records (preserve albumRelPath from whichever side has it)
+        for r in data.get("loadRecords", []):
+            sid = (r.get("syncId") or "").strip() or f"load-{r.get('id', 0)}-{r.get('createdAtMillis', 0)}"
+            upd = int(r.get("updatedAtMillis") or r.get("createdAtMillis") or now_ms())
+            finished = 1 if r.get("finished") else 0
+            stage = int(r.get("stage", 2 if finished else 0))
+            existing = cur.execute(
+                "SELECT updatedAtMillis, albumRelPath FROM load_records WHERE syncId = ?", (sid,)
+            ).fetchone()
+            remote_album = r.get("albumRelPath")
+            remote_id = r.get("id")
+            film_format = r.get("filmFormat")
+            if existing is None:
+                cur.execute(
+                    """
+                    INSERT INTO load_records(
+                        syncId, filmId, filmName, expiryDateMillis, loadedDateMillis, camera,
+                        finished, finishedDateMillis, createdAtMillis, stage, labName,
+                        sentToLabDateMillis, processType, developCost, shotCount, totalFrames,
+                        pushPull, shootNote, filmPrice, updatedAtMillis, albumRelPath, filmFormat, remoteId
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sid,
+                        int(r.get("filmId") or 0),
+                        r["filmName"],
+                        int(r["expiryDateMillis"]),
+                        int(r["loadedDateMillis"]),
+                        r.get("camera") or "",
+                        finished,
+                        r.get("finishedDateMillis"),
+                        int(r.get("createdAtMillis") or now_ms()),
+                        stage,
+                        r.get("labName"),
+                        r.get("sentToLabDateMillis"),
+                        r.get("processType"),
+                        r.get("developCost"),
+                        int(r.get("shotCount") or 0),
+                        int(r.get("totalFrames") or 36),
+                        r.get("pushPull"),
+                        r.get("shootNote"),
+                        r.get("filmPrice"),
+                        upd,
+                        remote_album,
+                        film_format,
+                        int(remote_id) if remote_id is not None else None,
+                    ),
+                )
+            elif upd >= existing["updatedAtMillis"]:
+                merged_album = remote_album or existing["albumRelPath"]
+                cur.execute(
+                    """
+                    UPDATE load_records SET
+                        filmName=?, expiryDateMillis=?, loadedDateMillis=?, camera=?,
+                        finished=?, finishedDateMillis=?, stage=?, labName=?,
+                        sentToLabDateMillis=?, processType=?, developCost=?,
+                        shotCount=?, totalFrames=?, pushPull=?, shootNote=?,
+                        filmPrice=?, updatedAtMillis=?, albumRelPath=?,
+                        filmFormat=COALESCE(?, filmFormat),
+                        remoteId=COALESCE(?, remoteId)
+                    WHERE syncId=?
+                    """,
+                    (
+                        r["filmName"],
+                        int(r["expiryDateMillis"]),
+                        int(r["loadedDateMillis"]),
+                        r.get("camera") or "",
+                        finished,
+                        r.get("finishedDateMillis"),
+                        stage,
+                        r.get("labName"),
+                        r.get("sentToLabDateMillis"),
+                        r.get("processType"),
+                        r.get("developCost"),
+                        int(r.get("shotCount") or 0),
+                        int(r.get("totalFrames") or 36),
+                        r.get("pushPull"),
+                        r.get("shootNote"),
+                        r.get("filmPrice"),
+                        upd,
+                        merged_album,
+                        film_format,
+                        int(remote_id) if remote_id is not None else None,
+                        sid,
+                    ),
+                )
+            elif not existing["albumRelPath"] and remote_album:
+                cur.execute(
+                    "UPDATE load_records SET albumRelPath=? WHERE syncId=?",
+                    (remote_album, sid),
+                )
+
+        # 4. Frame EXIF / GPS Logs（Schema v2 / Backup v4，向下兼容无此字段的 v3 备份）
+        raw_exif = data.get("frameExifLogs") or []
+        if isinstance(raw_exif, list) and raw_exif:
+            self.upsert_frame_exif_entries(raw_exif)
+
+        # Favorites union
+        settings = data.get("settings") or {}
+        local_favs = set(json.loads(self.get_setting("favorites_json", "[]") or "[]"))
+        remote_favs = set(settings.get("favorites") or [])
+        self.set_setting("favorites_json", json.dumps(sorted(local_favs | remote_favs), ensure_ascii=False))
+        self.conn.commit()
+
+        return {
+            "in_stock": len(self.get_films(in_stock_only=True)),
+            "records": len(self.get_load_records()),
+            "cameras": len(self.get_cameras()),
+            "exif_frames": len(self.get_all_frame_exif_logs()),
+        }
+
+    def webdav_bidirectional_sync(self, server_url: str, username: str, password: str, remote_path: str) -> dict[str, int]:
+        base = server_url.strip().rstrip("/")
+        rel = remote_path.strip().lstrip("/")
+        file_url = f"{base}/{rel}"
+        auth = (username.strip(), password.strip())
+
+        # Ensure parent dirs via MKCOL
+        parts = [p for p in rel.split("/")[:-1] if p]
+        cur_url = base
+        for p in parts:
+            cur_url = f"{cur_url}/{p}"
+            try:
+                requests.request("MKCOL", cur_url, auth=auth, timeout=10)
+            except Exception:
+                pass
+
+        # 1. Pull remote if exists
+        resp = requests.get(file_url, auth=auth, timeout=20)
+        if resp.status_code == 200 and resp.text.strip():
+            self.merge_v4_dict(resp.json())
+        elif resp.status_code not in (404, 200):
+            raise RuntimeError(f"拉取云端失败（HTTP {resp.status_code}）")
+
+        # 2. Push merged v4 JSON
+        payload = json.dumps(self.build_v4_json_dict(), ensure_ascii=False, indent=2).encode("utf-8")
+        put_resp = requests.put(
+            file_url,
+            data=payload,
+            auth=auth,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            timeout=25,
+        )
+        if put_resp.status_code not in range(200, 300):
+            raise RuntimeError(f"上传云端失败（HTTP {put_resp.status_code}）")
+
+        return {
+            "in_stock": len(self.get_films(in_stock_only=True)),
+            "records": len(self.get_load_records()),
+            "cameras": len(self.get_cameras()),
+        }
+
+
+# ---------------- 帧号笔记解析（与 Android ShootNoteCodec 100% 互通） ----------------
+
+_FRAME_TAG_RE = re.compile(r"\[[^\]]*?第([0-9,\-\s]+)张([^\]]*)\]\s*(.*)")
+_APERTURE_RE = re.compile(r"[fF]/(\d+(?:\.\d+)?)")
+_SHUTTER_FRAC_RE = re.compile(r"\b1/(\d+)s?\b")
+_SHUTTER_SEC_RE = re.compile(r"\b(\d+(?:\.\d+)?)s\b")
+_ISO_RE = re.compile(r"\bISO\s*(\d{2,5})\b", re.IGNORECASE)
+_FOCAL_RE = re.compile(r"\b(\d{2,3})\s*mm\b", re.IGNORECASE)
+
+
+def parse_notes_by_frame(shoot_note: str | None) -> tuple[dict[int, list[str]], list[str]]:
+    """
+    解析多条笔记：
+    - 返回 (frame_map, roll_notes)
+    - 兼容 "[12/09 · 第5-7,12张 | 50mm · f/2.8 · 1/250s · ISO400] 夕阳逆光"
+    """
+    frame_map: dict[int, list[str]] = {}
+    roll_notes: list[str] = []
+    if not shoot_note:
+        return frame_map, roll_notes
+    for raw_line in shoot_note.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = _FRAME_TAG_RE.match(line)
+        if not m:
+            roll_notes.append(line)
+            continue
+        spec, meta_tail, body = m.group(1), m.group(2).strip(), m.group(3).strip()
+        meta_clean = meta_tail.lstrip("|").strip()
+        display = f"{meta_clean} — {body}".strip(" —") if meta_clean else (body or line)
+        frames: list[int] = []
+        for token in spec.split(","):
+            token = token.strip()
+            if "-" in token:
+                a_s, b_s = token.split("-", 1)
+                if a_s.strip().isdigit() and b_s.strip().isdigit():
+                    a, b = int(a_s.strip()), int(b_s.strip())
+                    frames.extend(range(min(a, b), max(a, b) + 1))
+            elif token.isdigit():
+                frames.append(int(token))
+        if not frames:
+            roll_notes.append(line)
+        else:
+            for f in frames:
+                frame_map.setdefault(f, []).append(display)
+    return frame_map, roll_notes
+
+
+def _natural_sort_key(path: Path) -> list[Any]:
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", path.name)]
+
+
+def list_roll_photos(folder: Path) -> list[Path]:
+    if not folder or not folder.exists():
+        return []
+    return sorted(
+        [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in PHOTO_EXTS],
+        key=_natural_sort_key,
+    )
+
+
+def _deg_to_dms_rational(deg_value: float) -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:
+    """将 WGS-84 十进制度转换为标准 EXIF GPS 度分秒有理数三元组（含 60 秒/60 分边界进位）。"""
+    v = abs(float(deg_value))
+    d = int(v)
+    m_float = (v - d) * 60.0
+    m = int(m_float)
+    s_scaled = int(round((m_float - m) * 60.0 * 10000.0))
+    if s_scaled >= 600000:
+        s_scaled = 0
+        m += 1
+    if m >= 60:
+        m = 0
+        d += 1
+    return ((d, 1), (m, 1), (s_scaled, 10000))
+
+
+def import_exif_csv_for_record(csv_path: Path, record_id: int) -> list[dict[str, Any]]:
+    """解析 Android 导出的 ExifTool CSV，返回可直接入库 `frame_exif_logs` 的帧级列表。"""
+    entries: list[dict[str, Any]] = []
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as fp:
+        reader = csv.DictReader(fp)
+        for row in reader:
+            try:
+                frame = int((row.get("Frame") or "0").strip())
+            except ValueError:
+                continue
+            if frame <= 0:
+                continue
+            lat_s = (row.get("GPSLatitude") or "").strip()
+            lon_s = (row.get("GPSLongitude") or "").strip()
+            lat_ref = (row.get("GPSLatitudeRef") or "N").strip().upper()
+            lon_ref = (row.get("GPSLongitudeRef") or "E").strip().upper()
+            lat = float(lat_s) * (-1 if lat_ref == "S" else 1) if lat_s else None
+            lon = float(lon_s) * (-1 if lon_ref == "W" else 1) if lon_s else None
+            ts_ms = 0
+            dt_str = (row.get("DateTimeOriginal") or "").strip()
+            if dt_str:
+                try:
+                    dt = datetime.datetime.strptime(dt_str, "%Y:%m:%d %H:%M:%S")
+                    ts_ms = int(dt.timestamp() * 1000)
+                except ValueError:
+                    ts_ms = 0
+            entries.append(
+                {
+                    "recordId": record_id,
+                    "frame": frame,
+                    "timestampMs": ts_ms or now_ms(),
+                    "latitude": lat,
+                    "longitude": lon,
+                    "camera": (row.get("Model") or "").strip(),
+                    "note": (row.get("UserComment") or "").strip() or None,
+                }
+            )
+    return entries
+
+
+def export_roll_gpx(record: dict[str, Any], frame_entries: list[dict[str, Any]]) -> str:
+    """导出 Lightroom / Darktable 标准 GPX 1.1 轨迹文件。"""
+    gps_frames = [
+        e for e in sorted(frame_entries, key=lambda x: x["frame"])
+        if e.get("latitude") is not None and e.get("longitude") is not None
+    ]
+    film_name = (record.get("filmName") or "RollEase").replace("&", "&amp;").replace("<", "&lt;")
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<gpx version="1.1" creator="RollEase Desktop" xmlns="http://www.topografix.com/GPX/1/1">',
+        f"  <metadata><name>{film_name}</name></metadata>",
+    ]
+    for e in gps_frames:
+        iso_t = datetime.datetime.fromtimestamp(
+            int(e.get("timestampMs") or now_ms()) / 1000.0, tz=datetime.timezone.utc
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lines.append(f'  <wpt lat="{e["latitude"]:.6f}" lon="{e["longitude"]:.6f}">')
+        lines.append(f"    <time>{iso_t}</time>")
+        lines.append(f'    <name>Frame {int(e["frame"]):02d}</name>')
+        lines.append("  </wpt>")
+    if gps_frames:
+        lines.append(f"  <trk><name>{film_name}</name><trkseg>")
+        for e in gps_frames:
+            iso_t = datetime.datetime.fromtimestamp(
+                int(e.get("timestampMs") or now_ms()) / 1000.0, tz=datetime.timezone.utc
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            lines.append(f'    <trkpt lat="{e["latitude"]:.6f}" lon="{e["longitude"]:.6f}"><time>{iso_t}</time></trkpt>')
+        lines.append("  </trkseg></trk>")
+    lines.append("</gpx>")
+    return "\n".join(lines) + "\n"
+
+
+def preview_roll_exif_mapping(
+    folder: Path,
+    frame_entries: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """写入前预检：返回 JPG 数量、非 JPG 跳过数、帧级记录数、是否错位以及前 3 帧映射预览。"""
+    photos = list_roll_photos(folder)
+    jpgs = [p for p in photos if p.suffix.lower() in {".jpg", ".jpeg"}]
+    non_jpg = len(photos) - len(jpgs)
+    valid_entries = [e for e in (frame_entries or []) if int(e.get("frame", 0)) > 0]
+    max_frame = max((int(e["frame"]) for e in valid_entries), default=0)
+    mismatch = bool(valid_entries) and len(jpgs) != max_frame and len(jpgs) != len(valid_entries)
+    sample = [(idx, p.name) for idx, p in enumerate(jpgs[:3], 1)]
+    return {
+        "jpg_count": len(jpgs),
+        "non_jpg_count": non_jpg,
+        "exif_entry_count": len(valid_entries),
+        "max_frame": max_frame,
+        "mismatch": mismatch,
+        "sample": sample,
+    }
+
+
+def write_roll_exif(
+    folder: Path,
+    record: dict[str, Any],
+    frame_entries: list[dict[str, Any]] | None = None,
+    allow_mismatch: bool = False,
+) -> tuple[int, int, int, int]:
+    """
+    将相机型号、胶卷型号、冲扫店、迫冲、逐张笔记、拍摄时间与 WGS-84 GPS 坐标批量无损写入该卷全部 JPG 文件的 EXIF：
+    - 强制校验 JPG 张数与帧记录数是否一致（不一致时默认拒绝静默错标，抛出 ValueError）；
+    - `piexif.load` 异常时直接跳过绝不覆盖原有 EXIF；
+    - 先复制至 `.tmp` 临时文件写入 EXIF 再 `os.replace` 同盘原子替换，断电/异常绝不损坏原图。
+    返回 (成功写入 JPG 数, 写入 GPS 帧数, 跳过数, 失败数)。
+    """
+    photos = list_roll_photos(folder)
+    jpg_photos = [p for p in photos if p.suffix.lower() in {".jpg", ".jpeg"}]
+    frame_map, roll_notes = parse_notes_by_frame(record.get("shootNote"))
+    valid_entries = [e for e in (frame_entries or []) if int(e.get("frame", 0)) > 0]
+    exif_by_frame = {int(e["frame"]): e for e in valid_entries}
+
+    if valid_entries and not allow_mismatch:
+        max_frame = max(exif_by_frame.keys())
+        if len(jpg_photos) != max_frame and len(jpg_photos) != len(valid_entries):
+            raise ValueError(
+                f"照片张数（{len(jpg_photos)} 张 JPG）与帧记录（{len(valid_entries)} 帧，最大帧号 #{max_frame}）不一致，已拒绝写入以防止 GPS/时间静默错标。"
+            )
+
+    default_camera = (record.get("camera") or "").strip()
+    film_name = (record.get("filmName") or "").strip()
+    lab = (record.get("labName") or "").strip()
+    pp = (record.get("pushPull") or "").strip()
+
+    written, gps_written, skipped, failed = 0, 0, len(photos) - len(jpg_photos), 0
+    for idx, p in enumerate(jpg_photos, 1):
+        try:
+            exif_dict = piexif.load(str(p))
+        except Exception:
+            # load 失败说明原文件 EXIF 结构异常，跳过以绝不清空原图既有 EXIF
+            skipped += 1
+            continue
+
+        frame_meta = exif_by_frame.get(idx)
+        camera_str = ((frame_meta.get("camera") if frame_meta else None) or default_camera).strip()
+        if camera_str:
+            parts = camera_str.split(" ", 1)
+            exif_dict["0th"][piexif.ImageIFD.Make] = parts[0].encode("utf-8")
+            exif_dict["0th"][piexif.ImageIFD.Model] = camera_str.encode("utf-8")
+
+        desc_parts = [f"Film: {film_name}"]
+        if pp:
+            desc_parts.append(f"Push/Pull: {pp}")
+        if lab:
+            desc_parts.append(f"Lab: {lab}")
+        exif_dict["0th"][piexif.ImageIFD.ImageDescription] = " | ".join(desc_parts).encode("utf-8")
+
+        # 写入单帧拍摄时间与 WGS-84 GPS 坐标（若有）
+        wrote_gps_this = False
+        if frame_meta:
+            ts_ms = int(frame_meta.get("timestampMs") or 0)
+            if ts_ms > 0:
+                dt_bytes = datetime.datetime.fromtimestamp(ts_ms / 1000.0).strftime("%Y:%m:%d %H:%M:%S").encode("ascii")
+                exif_dict["Exif"][piexif.ExifIFD.DateTimeOriginal] = dt_bytes
+                exif_dict["0th"][piexif.ImageIFD.DateTime] = dt_bytes
+            lat = frame_meta.get("latitude")
+            lon = frame_meta.get("longitude")
+            if lat is not None and lon is not None:
+                exif_dict["GPS"][piexif.GPSIFD.GPSVersionID] = (2, 3, 0, 0)
+                exif_dict["GPS"][piexif.GPSIFD.GPSLatitudeRef] = b"N" if float(lat) >= 0 else b"S"
+                exif_dict["GPS"][piexif.GPSIFD.GPSLatitude] = _deg_to_dms_rational(float(lat))
+                exif_dict["GPS"][piexif.GPSIFD.GPSLongitudeRef] = b"E" if float(lon) >= 0 else b"W"
+                exif_dict["GPS"][piexif.GPSIFD.GPSLongitude] = _deg_to_dms_rational(float(lon))
+                wrote_gps_this = True
+
+        note_lines = frame_map.get(idx, []) + roll_notes
+        if frame_meta and frame_meta.get("note"):
+            note_lines = [str(frame_meta["note"])] + note_lines
+        if note_lines:
+            comment = " ; ".join(note_lines)
+            exif_dict["Exif"][piexif.ExifIFD.UserComment] = b"UNICODE\x00" + comment.encode("utf-16le")
+
+            joined = " ".join(note_lines)
+            m_ap = _APERTURE_RE.search(joined)
+            if m_ap:
+                fnum = float(m_ap.group(1))
+                exif_dict["Exif"][piexif.ExifIFD.FNumber] = (int(round(fnum * 10)), 10)
+            m_sf = _SHUTTER_FRAC_RE.search(joined)
+            if m_sf:
+                exif_dict["Exif"][piexif.ExifIFD.ExposureTime] = (1, int(m_sf.group(1)))
+            else:
+                m_ss = _SHUTTER_SEC_RE.search(joined)
+                if m_ss:
+                    sec_val = float(m_ss.group(1))
+                    exif_dict["Exif"][piexif.ExifIFD.ExposureTime] = (int(round(sec_val * 10)), 10)
+            m_iso = _ISO_RE.search(joined)
+            if m_iso:
+                exif_dict["Exif"][piexif.ExifIFD.ISOSpeedRatings] = int(m_iso.group(1))
+            m_foc = _FOCAL_RE.search(joined)
+            if m_foc:
+                fl = int(m_foc.group(1))
+                exif_dict["Exif"][piexif.ExifIFD.FocalLength] = (fl, 1)
+                exif_dict["Exif"][piexif.ExifIFD.LensModel] = f"{fl}mm".encode("utf-8")
+
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        try:
+            exif_bytes = piexif.dump(exif_dict)
+            with p.open("rb") as src, tmp.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            piexif.insert(exif_bytes, str(tmp))
+            os.replace(tmp, p)
+            written += 1
+            if wrote_gps_this:
+                gps_written += 1
+        except Exception:
+            failed += 1
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
+    return written, gps_written, skipped, failed
+
+
+def parse_gps_text(text: str) -> tuple[float, float]:
+    """
+    智能解析各种常见 GPS 坐标写法：
+    - "35.6762, 139.6503" 或 "35.6762 139.6503"
+    - Google Maps 链接中的 "@35.6762,139.6503,15z"
+    - "N35.6762 E139.6503" / "35.6762°N, 139.6503°E"
+    """
+    raw = (text or "").strip()
+    if not raw:
+        raise ValueError("请输入 GPS 坐标（例如 35.6762, 139.6503）")
+
+    # 优先匹配 Google Maps URL 中的 @lat,lon
+    m_url = re.search(r"@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)", raw)
+    if m_url:
+        lat, lon = float(m_url.group(1)), float(m_url.group(2))
+    else:
+        nums = re.findall(r"([NSns]?)\s*(-?\d+(?:\.\d+)?)\s*°?\s*([NSEWnsew]?)", raw)
+        coords: list[float] = []
+        for pre, val_s, suf in nums:
+            if not val_s:
+                continue
+            v = float(val_s)
+            hemi = (pre or suf).upper()
+            if hemi in ("S", "W") and v > 0:
+                v = -v
+            coords.append(v)
+            if len(coords) == 2:
+                break
+        if len(coords) < 2:
+            raise ValueError("未能识别经纬度，请输入如：35.6762, 139.6503")
+        lat, lon = coords[0], coords[1]
+
+    if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
+        raise ValueError(f"经纬度超出有效范围：纬度 {lat}（需 -90~90），经度 {lon}（需 -180~180）")
+    return round(lat, 6), round(lon, 6)
+
+
+def import_gpx_for_record(
+    gpx_path: Path,
+    record_id: int,
+    total_frames: int = 36,
+    camera: str = "",
+) -> list[dict[str, Any]]:
+    """
+    导入标准 GPX 轨迹/航点文件（支持手机 GPS 记录器、Apple Watch、Garmin、Lightroom 导出）：
+    - 优先读取 <wpt> 航点；若无航点则读取 <trkpt> 轨迹点并按帧数均匀采样映射到 #1..N 帧。
+    """
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(str(gpx_path))
+    root = tree.getroot()
+
+    def _strip_ns(tag: str) -> str:
+        return tag.split("}", 1)[-1] if "}" in tag else tag
+
+    def _extract_pts(tag_name: str) -> list[tuple[float, float, int, str | None]]:
+        pts: list[tuple[float, float, int, str | None]] = []
+        for elem in root.iter():
+            if _strip_ns(elem.tag) != tag_name:
+                continue
+            lat_s = elem.attrib.get("lat")
+            lon_s = elem.attrib.get("lon")
+            if lat_s is None or lon_s is None:
+                continue
+            try:
+                lat, lon = float(lat_s), float(lon_s)
+            except ValueError:
+                continue
+            ts_ms = now_ms()
+            name_val: str | None = None
+            for ch in elem:
+                ctag = _strip_ns(ch.tag)
+                if ctag == "time" and ch.text:
+                    try:
+                        iso = ch.text.strip().replace("Z", "+00:00")
+                        ts_ms = int(datetime.datetime.fromisoformat(iso).timestamp() * 1000)
+                    except Exception:
+                        pass
+                elif ctag == "name" and ch.text:
+                    name_val = ch.text.strip()
+            pts.append((lat, lon, ts_ms, name_val))
+        return pts
+
+    pts = _extract_pts("wpt")
+    if not pts:
+        pts = _extract_pts("trkpt")
+    if not pts:
+        raise ValueError("该 GPX 文件中未找到有效的 <wpt> 或 <trkpt> 坐标点。")
+
+    max_n = max(1, int(total_frames or 36))
+    # 若轨迹点远多于总帧数，均匀采样至 max_n 个点
+    if len(pts) > max_n:
+        step = (len(pts) - 1) / max(1, max_n - 1)
+        sampled = [pts[int(round(i * step))] for i in range(max_n)]
+    else:
+        sampled = pts
+
+    entries: list[dict[str, Any]] = []
+    for idx, (lat, lon, ts_ms, name_val) in enumerate(sampled, start=1):
+        entries.append(
+            {
+                "recordId": int(record_id),
+                "frame": idx,
+                "timestampMs": ts_ms,
+                "latitude": round(lat, 6),
+                "longitude": round(lon, 6),
+                "camera": camera,
+                "note": name_val,
+            }
+        )
+    return entries

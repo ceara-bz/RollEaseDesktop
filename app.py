@@ -1,0 +1,1254 @@
+# -*- coding: utf-8 -*-
+"""
+RollEase Desktop V0.1.0（不胶虑桌面端 · 纯正 Google Picasa 3 经典圆润银白胶片相册）
+专注单一 Picasa 3 经典风格（无多余换肤干扰）：
+  1. 顶部原生菜单栏 + 40px 银白工具条（圆角银白胶囊按钮 + 筛选开关 + 宽白搜索框）
+  2. 左侧 224px Picasa 折叠目录树（圆润金属银分组标题条 + 按年份分组的黄文件夹胶卷 + 暗房工具）
+  3. 右侧 #EFEFEF 经典中性灰相册画布（大号黄文件夹胶卷抬头 + 圆润小方按钮条 + 右上同步开关 + 干净缩略图）
+  4. 底部标志性 Picasa 蓝色渐变信息条（#6B9BD2 → #4675B0）
+  5. 底部 78px 白色照片托盘 + 7 枚 34×34 2010 光泽拟物大图标 + 圆润立体圆珠缩放滑块
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image, ImageDraw, ImageTk
+
+from glass_theme import (
+    PICASA_SKIN,
+    PicasaPillButton,
+    PicasaSectionHeader,
+    PicasaZoomSlider,
+    apply_windows_glass,
+    make_picasa_card,
+)
+from lan_sync import LanSyncServer
+from sync_store import (
+    APP_VERSION,
+    DB_PATH,
+    DesktopStore,
+    FILM_ICON_DIR,
+    export_roll_gpx,
+    import_exif_csv_for_record,
+    import_gpx_for_record,
+    list_roll_photos,
+    parse_gps_text,
+    parse_notes_by_frame,
+    preview_roll_exif_mapping,
+    write_roll_exif,
+)
+
+PICASA_ICON_DIR = Path(__file__).resolve().parent / "assets" / "picasa"
+
+
+def fmt_date(ms: int | None) -> str:
+    if not ms:
+        return "—"
+    return datetime.datetime.fromtimestamp(ms / 1000).strftime("%Y年%m月%d日")
+
+
+def fmt_year(ms: int | None) -> str:
+    if not ms:
+        return "未归档年份"
+    return datetime.datetime.fromtimestamp(ms / 1000).strftime("%Y")
+
+
+def render_picasa_blue_bar(width: int, height: int = 24) -> ImageTk.PhotoImage:
+    """Picasa 3 标志性底部蓝色渐变信息条（#6B9BD2 → #4675B0）。"""
+    w = max(200, int(width))
+    h = max(20, int(height))
+    im = Image.new("RGB", (w, h), (78, 125, 184))
+    d = ImageDraw.Draw(im)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        r = int(112 + (66 - 112) * t)
+        g = int(158 + (114 - 158) * t)
+        b = int(212 + (174 - 212) * t)
+        d.line([(0, y), (w, y)], fill=(r, g, b))
+    d.line([(0, 0), (w, 0)], fill=(142, 182, 228))
+    d.line([(0, h - 1), (w, h - 1)], fill=(52, 92, 144))
+    return ImageTk.PhotoImage(im)
+
+
+class AssetCache:
+    """加载 Picasa 3 光泽拟物桌面图标 + Android 矢量胶卷图标 + 相机 LOGO。"""
+
+    def __init__(self):
+        self._film_icons: dict[tuple[str, int], ImageTk.PhotoImage] = {}
+        self._cam_logos: dict[tuple[str, int], ImageTk.PhotoImage] = {}
+        self._picasa_icons: dict[tuple[str, int], ImageTk.PhotoImage] = {}
+        self._name_to_key: dict[str, str] = self._parse_film_catalog()
+
+    def _parse_film_catalog(self) -> dict[str, str]:
+        mapping: dict[str, str] = {}
+        kt = Path(r"E:\DEEPSEEK\不焦虑\FilmStock\app\src\main\java\com\filmstock\data\FilmCatalog.kt")
+        if kt.exists():
+            txt = kt.read_text(encoding="utf-8", errors="ignore")
+            for m in re.finditer(r'CatalogFilm\("([^"]+)",\s*"[^"]*",\s*"([^"]+)"', txt):
+                mapping[m.group(1)] = m.group(2)
+        return mapping
+
+    def get_picasa_icon(self, name: str, size: int = 34) -> ImageTk.PhotoImage | None:
+        ck = (name, size)
+        if ck in self._picasa_icons:
+            return self._picasa_icons[ck]
+        p = PICASA_ICON_DIR / f"{name}.png"
+        if not p.exists():
+            return None
+        im = Image.open(p).convert("RGBA").resize((size, size), Image.LANCZOS)
+        tk_im = ImageTk.PhotoImage(im)
+        self._picasa_icons[ck] = tk_im
+        return tk_im
+
+    def get_cam_logo(self, logo_key: str | None, height: int = 20) -> ImageTk.PhotoImage | None:
+        if not logo_key:
+            return None
+        ck = (logo_key.lower(), height)
+        if ck in self._cam_logos:
+            return self._cam_logos[ck]
+        p = FILM_ICON_DIR / f"cam_{logo_key.lower()}.webp"
+        if not p.exists():
+            return None
+        im = Image.open(p).convert("RGBA")
+        w = max(1, int(im.width * (height / im.height)))
+        im = im.resize((w, height), Image.LANCZOS)
+        tk_im = ImageTk.PhotoImage(im)
+        self._cam_logos[ck] = tk_im
+        return tk_im
+
+
+class RollEaseDesktopApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(f"RollEase Desktop {APP_VERSION} · 不胶虑胶片相册")
+        self.geometry("1320x820")
+        self.minsize(1020, 660)
+
+        self.skin = PICASA_SKIN
+        self.store = DesktopStore()
+        self.assets = AssetCache()
+        self.current_tab = "albums"
+        self.selected_roll_id: str | None = None
+        self.selected_frame_no: int | None = None
+        self.selected_photo_path: Path | None = None
+        self._thumb_refs: list[ImageTk.PhotoImage] = []
+        self._tray_thumb_ref: ImageTk.PhotoImage | None = None
+        self._ui_refs: list[ImageTk.PhotoImage] = []
+        self._blue_bar_ref: ImageTk.PhotoImage | None = None
+        self._zoom_refresh_job: str | None = None
+        self._lan_logs: list[str] = []
+        self._search_var = tk.StringVar(value="")
+        self._thumb_size_var = tk.IntVar(value=156)
+        self._filter_only_gps = False
+        self._filter_only_linked = False
+
+        self.lan_server = LanSyncServer(
+            db_path=DB_PATH,
+            on_log=lambda msg: self.after(0, lambda m=msg: self._append_lan_log(m)),
+            on_merged=lambda _summary: self.after(0, lambda: self._refresh_view()),
+        )
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._apply_theme_root()
+        self._build_menu()
+        self._build_layout()
+        self._switch_tab("albums")
+
+    def _on_close(self):
+        self.lan_server.stop()
+        try:
+            self.store.conn.close()
+        except Exception:
+            pass
+        self.destroy()
+
+    def _apply_theme_root(self):
+        s = self.skin
+        self.configure(bg=s.bg)
+        apply_windows_glass(self, dark_mode=False, frosted=False)
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+        style.configure(
+            "RollEase.Treeview",
+            background=s.surface,
+            foreground=s.text,
+            fieldbackground=s.surface,
+            bordercolor=s.border,
+            rowheight=27,
+            font=("Microsoft YaHei UI", 9),
+        )
+        style.configure(
+            "RollEase.Treeview.Heading",
+            background=s.surface_alt,
+            foreground=s.text,
+            relief="flat",
+            font=("Microsoft YaHei UI", 9, "bold"),
+        )
+        style.map(
+            "RollEase.Treeview",
+            background=[("selected", s.accent_soft)],
+            foreground=[("selected", s.text)],
+        )
+
+    def _build_menu(self):
+        menubar = tk.Menu(self)
+
+        m_file = tk.Menu(menubar, tearoff=0)
+        m_file.add_command(label="关联当前卷本地文件夹...", command=self._action_link_current_roll)
+        m_file.add_separator()
+        m_file.add_command(label="导入手机 JSON 备份...", command=self._import_json_file)
+        m_file.add_command(label="导出 Sync v4 JSON...", command=self._export_json_file)
+        m_file.add_separator()
+        m_file.add_command(label="退出", command=self._on_close)
+        menubar.add_cascade(label="文件(F)", menu=m_file)
+
+        m_view = tk.Menu(menubar, tearoff=0)
+        m_view.add_command(label="胶卷相册库", command=lambda: self._switch_tab("albums"))
+        m_view.add_command(label="GPS 坐标台", command=lambda: self._switch_tab("gps"))
+        m_view.add_command(label="胶卷库存", command=lambda: self._switch_tab("stock"))
+        m_view.add_command(label="我的相机库", command=lambda: self._switch_tab("cameras"))
+        m_view.add_command(label="局域网扫码同步", command=lambda: self._switch_tab("sync"))
+        menubar.add_cascade(label="视图(V)", menu=m_view)
+
+        m_tools = tk.Menu(menubar, tearoff=0)
+        m_tools.add_command(label="批量写入当前卷 EXIF + GPS", command=self._action_write_current_exif)
+        m_tools.add_command(label="批量设置整卷 / 区间 GPS...", command=self._action_batch_gps_current)
+        m_tools.add_separator()
+        m_tools.add_command(label="导入 GPX 轨迹...", command=self._action_import_gpx_current)
+        m_tools.add_command(label="导入手机 CSV...", command=self._action_import_csv_current)
+        m_tools.add_command(label="导出 Lightroom GPX...", command=self._action_export_gpx_current)
+        menubar.add_cascade(label="工具(T)", menu=m_tools)
+
+        self.config(menu=menubar)
+
+    def _rebuild_all(self):
+        for w in self.winfo_children():
+            if not isinstance(w, tk.Menu):
+                w.destroy()
+        self._apply_theme_root()
+        self._build_layout()
+        self._switch_tab(self.current_tab)
+
+    def _current_record(self) -> dict | None:
+        records = self.store.get_load_records()
+        if not records:
+            return None
+        if self.selected_roll_id:
+            found = next((r for r in records if r["syncId"] == self.selected_roll_id), None)
+            if found:
+                return found
+        self.selected_roll_id = records[0]["syncId"]
+        return records[0]
+
+    def _action_link_current_roll(self):
+        rec = self._current_record()
+        if rec:
+            self._link_folder_for_roll(rec)
+
+    def _action_write_current_exif(self):
+        rec = self._current_record()
+        if rec:
+            self._run_write_exif(rec, self.store.get_frame_exif_for_record(rec))
+
+    def _action_batch_gps_current(self):
+        rec = self._current_record()
+        if rec:
+            self._batch_set_gps_dialog(rec)
+
+    def _action_import_gpx_current(self):
+        rec = self._current_record()
+        if rec:
+            self._import_gpx_for_roll(rec)
+
+    def _action_import_csv_current(self):
+        rec = self._current_record()
+        if rec:
+            self._import_csv_for_roll(rec)
+
+    def _action_export_gpx_current(self):
+        rec = self._current_record()
+        if rec:
+            self._export_gpx_for_roll(rec, self.store.get_frame_exif_for_record(rec))
+
+    # =========================================================================
+    # 纯正 Picasa 3 经典整体架构（全圆润银白微立体胶囊控件）
+    # =========================================================================
+    def _build_layout(self):
+        s = self.skin
+        self._ui_refs.clear()
+
+        # 1. 顶部 Picasa 3 银白细工具条（42px）
+        top_bar = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=42, padx=10)
+        top_bar.pack(side="top", fill="x")
+        top_bar.pack_propagate(False)
+
+        # 左：「导入备份」圆润胶囊按钮 + 视图小胶囊
+        PicasaPillButton(
+            top_bar, text="导入备份", icon=self.assets.get_picasa_icon("camera", 16),
+            command=self._import_json_file, height=27, radius=7, parent_bg=s.chrome_bg,
+        ).pack(side="left", pady=7)
+
+        tk.Frame(top_bar, bg=s.border, width=1, height=20).pack(side="left", padx=8, pady=10)
+
+        for tid, ic, tip in [
+            ("albums", "roll_folder", "相册"),
+            ("gps", "gps", "GPS"),
+            ("stock", "film_stock", "库存"),
+            ("cameras", "camera", "相机"),
+            ("sync", "sync", "同步"),
+        ]:
+            PicasaPillButton(
+                top_bar, text=tip, icon=self.assets.get_picasa_icon(ic, 15),
+                active=(self.current_tab == tid), command=lambda t=tid: self._switch_tab(t),
+                height=26, radius=6, parent_bg=s.chrome_bg,
+            ).pack(side="left", padx=2, pady=7)
+
+        # 中：Picasa「筛选 / Filters」圆润小胶囊
+        tk.Frame(top_bar, bg=s.border, width=1, height=20).pack(side="left", padx=10, pady=10)
+        tk.Label(top_bar, text="筛选", font=("Microsoft YaHei UI", 8), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 4))
+        PicasaPillButton(
+            top_bar, text="仅看有GPS", icon=self.assets.get_picasa_icon("gps", 14),
+            active=self._filter_only_gps, command=self._toggle_filter_gps,
+            height=24, radius=11, parent_bg=s.chrome_bg,
+        ).pack(side="left", padx=2, pady=8)
+        PicasaPillButton(
+            top_bar, text="已关联目录", icon=self.assets.get_picasa_icon("roll_folder", 14),
+            active=self._filter_only_linked, command=self._toggle_filter_linked,
+            height=24, radius=11, parent_bg=s.chrome_bg,
+        ).pack(side="left", padx=2, pady=8)
+
+        # 右：Picasa 标志性宽白搜索框
+        search_box = tk.Frame(top_bar, bg="#FFFFFF", highlightbackground="#A9B0BA", highlightthickness=1, padx=8, pady=2)
+        search_box.pack(side="right", pady=7, padx=(8, 2))
+        tk.Label(search_box, text="🔍", font=("Segoe UI Emoji", 9), bg="#FFFFFF", fg=s.muted).pack(side="left")
+        ent = tk.Entry(search_box, textvariable=self._search_var, width=28, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg=s.text, relief="flat")
+        ent.pack(side="left", padx=(4, 2))
+        ent.bind("<Return>", lambda _e: self._refresh_view())
+
+        # 2. 中部左右分割（左 228px Picasa 目录树 + 右 #EFEFEF 相册画布）
+        pane = tk.PanedWindow(self, orient="horizontal", bg=s.border, sashwidth=4, relief="flat")
+        pane.pack(side="top", fill="both", expand=True)
+
+        self.left_host = tk.Frame(pane, bg=s.sidebar_bg, width=228)
+        pane.add(self.left_host, minsize=200)
+
+        self.stage_host = tk.Frame(pane, bg=s.bg)
+        pane.add(self.stage_host, minsize=640)
+
+        # 3. Picasa 3 标志性蓝色渐变信息条（24px）
+        self.blue_cv = tk.Canvas(self, height=24, bg="#4F80BC", highlightthickness=0)
+        self.blue_cv.pack(side="top", fill="x")
+        self._blue_bar_ref = render_picasa_blue_bar(1600, 24)
+        self.blue_cv.create_image(0, 0, anchor="nw", image=self._blue_bar_ref)
+        self.blue_text_id = self.blue_cv.create_text(
+            18, 12, anchor="w", text=f"RollEase Desktop {APP_VERSION} · 单击任意照片查看 EXIF 与 GPS 信息，双击全屏看图",
+            font=("Microsoft YaHei UI", 8, "bold"), fill="#FFFFFF",
+        )
+
+        # 4. Picasa 3 标志性底部 78px 照片托盘 + 7 枚 2010 光泽拟物大图标 + 圆珠滑块
+        dock = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=78, padx=10, pady=6)
+        dock.pack(side="bottom", fill="x")
+        dock.pack_propagate(False)
+
+        # 左：白色沉孔「照片托盘 Photo Tray」
+        tray_box = tk.Frame(dock, bg="#FFFFFF", highlightbackground="#AEB5BF", highlightthickness=1, width=230, height=62, padx=6, pady=4)
+        tray_box.pack(side="left")
+        tray_box.pack_propagate(False)
+
+        self.tray_thumb_lbl = tk.Label(tray_box, bg="#E8EAEE", width=62, height=48, relief="solid", bd=1)
+        self.tray_thumb_lbl.pack(side="left", padx=(2, 8))
+        self.tray_info_lbl = tk.Label(
+            tray_box, text="未选中照片\n单击缩略图预览", font=("Microsoft YaHei UI", 8),
+            bg="#FFFFFF", fg=s.muted, justify="left", anchor="w",
+        )
+        self.tray_info_lbl.pack(side="left", fill="both", expand=True)
+
+        # 中：Picasa 标志性 7 枚 34×34 2010 光泽拟物大图标 + 底部标签
+        icon_dock = tk.Frame(dock, bg=s.chrome_bg)
+        icon_dock.pack(side="left", padx=16)
+
+        for ic_name, lbl_txt, cmd in [
+            ("sync", "扫码同步", lambda: self._switch_tab("sync")),
+            ("exif", "写 EXIF", self._action_write_current_exif),
+            ("gps", "设 GPS", self._edit_selected_tray_gps),
+            ("import_gpx", "导入 GPX", self._action_import_gpx_current),
+            ("export_gpx", "导出 GPX", self._action_export_gpx_current),
+            ("film_stock", "胶卷库存", lambda: self._switch_tab("stock")),
+            ("camera", "相机库", lambda: self._switch_tab("cameras")),
+        ]:
+            im = self.assets.get_picasa_icon(ic_name, 34)
+            tk.Button(
+                icon_dock,
+                text=lbl_txt,
+                image=im,
+                compound="top",
+                font=("Microsoft YaHei UI", 8),
+                bg=s.chrome_bg,
+                fg=s.text,
+                activebackground="#DCE7F5",
+                relief="flat",
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=cmd,
+            ).pack(side="left", padx=3)
+
+        # 右：Picasa 圆润沉孔 + 立体圆珠缩放滑块 + 圆角辅助按钮
+        right_dock = tk.Frame(dock, bg=s.chrome_bg)
+        right_dock.pack(side="right")
+
+        zoom_row = tk.Frame(right_dock, bg=s.chrome_bg)
+        zoom_row.pack(anchor="e", pady=(2, 4))
+        tk.Label(zoom_row, text="缩略图", font=("Microsoft YaHei UI", 8), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 4))
+        PicasaZoomSlider(
+            zoom_row, variable=self._thumb_size_var, min_val=116, max_val=224, width=134, height=22,
+            command=self._on_zoom_changed, parent_bg=s.chrome_bg,
+        ).pack(side="left")
+
+        mini_row = tk.Frame(right_dock, bg=s.chrome_bg)
+        mini_row.pack(anchor="e")
+        PicasaPillButton(mini_row, text="地图定位", icon=self.assets.get_picasa_icon("gps", 13), command=self._open_selected_tray_map, height=24, radius=11, parent_bg=s.chrome_bg).pack(side="left", padx=2)
+        PicasaPillButton(mini_row, text="GPS表", command=lambda: self._switch_tab("gps"), height=24, radius=11, parent_bg=s.chrome_bg).pack(side="left", padx=2)
+
+        self._build_picasa_left_tree()
+
+    def _toggle_filter_gps(self):
+        self._filter_only_gps = not self._filter_only_gps
+        self._rebuild_all()
+
+    def _toggle_filter_linked(self):
+        self._filter_only_linked = not self._filter_only_linked
+        self._rebuild_all()
+
+    def _on_zoom_changed(self, _val=None):
+        if self.current_tab != "albums":
+            return
+        if self._zoom_refresh_job is not None:
+            try:
+                self.after_cancel(self._zoom_refresh_job)
+            except Exception:
+                pass
+        self._zoom_refresh_job = self.after(100, self._render_picasa_album_wall)
+
+    # =========================================================================
+    # 左侧 Picasa 3 目录树（圆润金属银分组条 + 按年份分组 + 黄文件夹图标）
+    # =========================================================================
+    def _build_picasa_left_tree(self):
+        s = self.skin
+        sel_bg = "#8E9AA8"
+
+        for w in self.left_host.winfo_children():
+            w.destroy()
+
+        cv = tk.Canvas(self.left_host, bg=s.sidebar_bg, highlightthickness=0)
+        sb = ttk.Scrollbar(self.left_host, orient="vertical", command=cv.yview)
+        inner = tk.Frame(cv, bg=s.sidebar_bg, padx=4, pady=5)
+        inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.create_window((0, 0), window=inner, anchor="nw", width=212)
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        records = self.store.get_load_records()
+        q = self._search_var.get().strip().lower()
+        filtered: list[tuple[dict, int]] = []
+        for r in records:
+            exifs = self.store.get_frame_exif_for_record(r)
+            g_cnt = sum(1 for e in exifs if e.get("latitude") is not None and e.get("longitude") is not None)
+            if self._filter_only_gps and g_cnt == 0:
+                continue
+            if self._filter_only_linked and not r.get("albumRelPath"):
+                continue
+            if q and q not in r["filmName"].lower() and q not in r["camera"].lower() and q not in (r.get("shootNote") or "").lower():
+                continue
+            filtered.append((r, g_cnt))
+
+        # 圆润银白金属分组标题条 1：胶卷相册
+        PicasaSectionHeader(inner, text=f"▾  胶卷相册 ({len(filtered)})", width=204, height=25, parent_bg=s.sidebar_bg).pack(fill="x", pady=(0, 3))
+
+        folder_ic = self.assets.get_picasa_icon("roll_folder", 16)
+        last_year = None
+        for r, g_cnt in filtered:
+            yr = fmt_year(r.get("loadedDateMillis"))
+            if yr != last_year:
+                last_year = yr
+                tk.Label(inner, text=yr, font=("Segoe UI", 8), bg=s.sidebar_bg, fg="#88909A", padx=6, pady=2, anchor="w").pack(fill="x")
+
+            is_sel = (self.current_tab == "albums" and r["syncId"] == self.selected_roll_id)
+            row_bg = sel_bg if is_sel else s.sidebar_bg
+            row_fg = "#FFFFFF" if is_sel else s.text
+            row = tk.Frame(inner, bg=row_bg, padx=8, pady=3, cursor="hand2")
+            row.pack(fill="x")
+            if folder_ic:
+                tk.Label(row, image=folder_ic, bg=row_bg).pack(side="left", padx=(0, 6))
+            cnt_txt = f"({r.get('shotCount', 0)})"
+            gps_dot = " 📍" if g_cnt > 0 else ""
+            lbl = tk.Label(row, text=f"{r['filmName'][:14]} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 8), bg=row_bg, fg=row_fg, anchor="w")
+            lbl.pack(side="left", fill="x", expand=True)
+
+            def _pick(_e=None, sid=r["syncId"]):
+                self.selected_roll_id = sid
+                self.selected_frame_no = None
+                self.selected_photo_path = None
+                self._switch_tab("albums")
+
+            for w in (row, lbl):
+                w.bind("<Button-1>", _pick)
+
+        # 圆润银白金属分组标题条 2：暗房工具与同步
+        PicasaSectionHeader(inner, text="▾  暗房工具与同步", width=204, height=25, parent_bg=s.sidebar_bg).pack(fill="x", pady=(10, 3))
+
+        for tid, ic_name, title in [
+            ("gps", "gps", "GPS 坐标台"),
+            ("stock", "film_stock", f"胶卷库存 ({len(self.store.get_films(in_stock_only=True))})"),
+            ("cameras", "camera", f"我的相机 ({len(self.store.get_cameras())})"),
+            ("sync", "sync", "局域网扫码同步" + (" · 运行中" if self.lan_server.is_running else "")),
+        ]:
+            is_sel = (self.current_tab == tid)
+            row_bg = sel_bg if is_sel else s.sidebar_bg
+            row_fg = "#FFFFFF" if is_sel else s.text
+            row = tk.Frame(inner, bg=row_bg, padx=8, pady=4, cursor="hand2")
+            row.pack(fill="x")
+            ic = self.assets.get_picasa_icon(ic_name, 16)
+            if ic:
+                tk.Label(row, image=ic, bg=row_bg).pack(side="left", padx=(0, 6))
+            lbl = tk.Label(row, text=title, font=("Microsoft YaHei UI", 8), bg=row_bg, fg=row_fg, anchor="w")
+            lbl.pack(side="left", fill="x", expand=True)
+            for w in (row, lbl):
+                w.bind("<Button-1>", lambda _e=None, t=tid: self._switch_tab(t))
+
+    def _refresh_view(self):
+        self._build_picasa_left_tree()
+        self._switch_tab(self.current_tab)
+
+    def _switch_tab(self, tab_id: str):
+        self.current_tab = tab_id
+        for w in self.stage_host.winfo_children():
+            w.destroy()
+        self._thumb_refs.clear()
+        self._build_picasa_left_tree()
+
+        if tab_id == "albums":
+            self._render_picasa_album_wall()
+        elif tab_id == "gps":
+            self._render_gps_tab()
+        elif tab_id == "stock":
+            self._render_stock_tab()
+        elif tab_id == "cameras":
+            self._render_cameras_tab()
+        elif tab_id == "sync":
+            self._render_sync_tab()
+
+    # =========================================================================
+    # 1. Google Picasa 3 右侧相册墙
+    # =========================================================================
+    def _update_blue_bar_and_tray(self, rec: dict | None, frame_no: int | None, path: Path | None, fmeta: dict | None, notes: list[str]):
+        s = self.skin
+        res_txt = ""
+        size_txt = ""
+        if path and path.exists():
+            try:
+                size_mb = path.stat().st_size / (1024 * 1024)
+                size_txt = f"{size_mb:.1f} MB"
+                im = Image.open(path)
+                res_txt = f"{im.width}×{im.height} 像素"
+                im.thumbnail((62, 48), Image.LANCZOS)
+                self._tray_thumb_ref = ImageTk.PhotoImage(im)
+                self.tray_thumb_lbl.config(image=self._tray_thumb_ref, width=62, height=48, bg="#181B20")
+            except Exception:
+                self.tray_thumb_lbl.config(image="", bg="#E8EAEE")
+        else:
+            self.tray_thumb_lbl.config(image="", bg="#E8EAEE")
+
+        if rec and frame_no:
+            has_gps = bool(fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None)
+            gps_txt = f"📍 {float(fmeta['latitude']):.6f}, {float(fmeta['longitude']):.6f}" if has_gps else "无 GPS"
+            name_txt = path.name if path else f"第 #{frame_no:02d} 帧"
+            ts_txt = (
+                datetime.datetime.fromtimestamp(int(fmeta["timestampMs"]) / 1000.0).strftime("%Y/%m/%d %H:%M")
+                if (fmeta and fmeta.get("timestampMs"))
+                else fmt_date(rec.get("loadedDateMillis"))
+            )
+            bar_parts = [f"#{frame_no:02d} {name_txt}", ts_txt]
+            if res_txt:
+                bar_parts.append(res_txt)
+            if size_txt:
+                bar_parts.append(size_txt)
+            bar_parts.append(gps_txt)
+            self.blue_cv.itemconfig(self.blue_text_id, text="      ".join(bar_parts))
+
+            note_line = notes[0][:18] if notes else (gps_txt if has_gps else "双击大图看详情")
+            self.tray_info_lbl.config(text=f"已选 #{frame_no:02d} · {name_txt[:14]}\n{note_line}", fg=s.text)
+        else:
+            self.blue_cv.itemconfig(self.blue_text_id, text=f"RollEase Desktop {APP_VERSION} · 单击任意照片查看 EXIF 与 GPS 坐标，双击全屏看图")
+            self.tray_info_lbl.config(text="未选中照片\n单击缩略图预览", fg=s.muted)
+
+    def _edit_selected_tray_gps(self):
+        rec = self._current_record()
+        if not rec:
+            return
+        fno = self.selected_frame_no or 1
+        exifs = {int(e["frame"]): e for e in self.store.get_frame_exif_for_record(rec)}
+        self._edit_single_frame_gps_dialog(rec, fno, exifs.get(fno))
+
+    def _open_selected_tray_map(self):
+        rec = self._current_record()
+        if not rec or not self.selected_frame_no:
+            messagebox.showinfo("提示", "请先单击选中一张照片。")
+            return
+        exifs = {int(e["frame"]): e for e in self.store.get_frame_exif_for_record(rec)}
+        fm = exifs.get(self.selected_frame_no)
+        if not fm or fm.get("latitude") is None or fm.get("longitude") is None:
+            messagebox.showinfo("暂无 GPS", f"第 #{self.selected_frame_no:02d} 帧暂无 GPS，请先点击底部「设 GPS」或「导入 GPX」。")
+            return
+        self._open_gps_in_map(float(fm["latitude"]), float(fm["longitude"]))
+
+    def _render_picasa_album_wall(self):
+        s = self.skin
+        for w in self.stage_host.winfo_children():
+            w.destroy()
+        self._thumb_refs.clear()
+
+        rec = self._current_record()
+        if not rec:
+            self._update_blue_bar_and_tray(None, None, None, None, [])
+            tk.Label(
+                self.stage_host,
+                text="胶卷相册库目前为空\n\n点击底部绿色「扫码同步」图标连接手机，或点击顶部「导入备份」。",
+                font=("Microsoft YaHei UI", 11),
+                bg=s.bg,
+                fg=s.muted,
+            ).pack(expand=True)
+            return
+
+        frame_exif = self.store.get_frame_exif_for_record(rec)
+        exif_by_frame = {int(e["frame"]): e for e in frame_exif}
+        gps_count = sum(1 for e in frame_exif if e.get("latitude") is not None and e.get("longitude") is not None)
+        frame_map, roll_notes = parse_notes_by_frame(rec.get("shootNote"))
+        album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
+        photos = list_roll_photos(album_dir) if album_dir else []
+
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=22, pady=14)
+        hdr.pack(fill="x")
+
+        top_row = tk.Frame(hdr, bg=s.bg)
+        top_row.pack(fill="x")
+
+        big_folder = self.assets.get_picasa_icon("roll_folder", 42)
+        if big_folder:
+            tk.Label(top_row, image=big_folder, bg=s.bg).pack(side="left", padx=(0, 12))
+
+        title_col = tk.Frame(top_row, bg=s.bg)
+        title_col.pack(side="left", fill="x", expand=True)
+        tk.Label(title_col, text=rec["filmName"], font=("Georgia", 15, "bold"), bg=s.bg, fg=s.text).pack(anchor="w")
+        sub_txt = f"{fmt_date(rec.get('loadedDateMillis'))}  ·  {rec['camera']}  ·  {len(photos) if photos else rec.get('shotCount', 0)} 张  ·  📍 GPS {gps_count} 帧"
+        tk.Label(title_col, text=sub_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="w", pady=(1, 0))
+
+        # 右上角 Picasa 圆润「局域网同步开关」
+        sync_pill = tk.Frame(top_row, bg=s.bg)
+        sync_pill.pack(side="right", anchor="ne")
+        tk.Label(sync_pill, text="局域网无线同步", font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="e")
+        PicasaPillButton(
+            sync_pill,
+            text=("已开启 · 扫码" if self.lan_server.is_running else "未开启"),
+            variant="green" if self.lan_server.is_running else "silver",
+            command=lambda: self._switch_tab("sync"),
+            height=24,
+            radius=11,
+            parent_bg=s.bg,
+        ).pack(anchor="e", pady=(3, 0))
+
+        # 标题正下方：一排圆润 Picasa 银白小方按钮
+        btn_strip = tk.Frame(hdr, bg=s.bg)
+        btn_strip.pack(fill="x", pady=(10, 0))
+        PicasaPillButton(
+            btn_strip, text="▶ 灯箱看图",
+            command=lambda: self._open_photo_viewer(photos[0], 1, rec, frame_map, exif_by_frame.get(1)) if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
+            height=26, radius=6, parent_bg=s.bg,
+        ).pack(side="left", padx=(0, 4))
+        PicasaPillButton(btn_strip, text="关联目录", icon=self.assets.get_picasa_icon("roll_folder", 14), command=lambda: self._link_folder_for_roll(rec), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
+        PicasaPillButton(btn_strip, text="写EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 14), command=lambda: self._run_write_exif(rec, frame_exif), height=26, radius=6, parent_bg=s.bg).pack(side="left", padx=3)
+        if album_dir:
+            PicasaPillButton(btn_strip, text="打开目录", command=lambda d=album_dir: os.startfile(str(d)), height=26, radius=6, parent_bg=s.bg).pack(side="right")
+
+        desc_txt = "  |  ".join(roll_notes) if roll_notes else (f"目录：{album_dir}" if album_dir else "尚未关联冲扫成片目录 — 点击上方「关联目录」")
+        tk.Label(hdr, text=desc_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted, anchor="w").pack(fill="x", pady=(8, 0))
+        tk.Frame(self.stage_host, bg="#D8DADF", height=1).pack(fill="x", padx=20)
+
+        if not album_dir or not photos:
+            self._update_blue_bar_and_tray(rec, None, None, None, [])
+            empty = tk.Frame(self.stage_host, bg=s.bg)
+            empty.pack(expand=True)
+            tk.Label(
+                empty,
+                text="这一卷还没有关联本地冲扫成片文件夹\n\n点击上方「关联目录」后，即可在此以经典 Picasa 网格浏览成片、\n查看每张照片的 GPS 与拍摄笔记，并一键无损写入 JPG EXIF。",
+                font=("Microsoft YaHei UI", 10),
+                bg=s.bg,
+                fg=s.muted,
+                justify="center",
+            ).pack(pady=14)
+            return
+
+        thumb_w = max(116, min(224, int(self._thumb_size_var.get())))
+        thumb_h = int(thumb_w * 0.72)
+        stage_w = max(760, self.stage_host.winfo_width() - 48)
+        cols = max(3, min(6, stage_w // (thumb_w + 22)))
+
+        scroll_cv = tk.Canvas(self.stage_host, bg=s.bg, highlightthickness=0)
+        vsb = ttk.Scrollbar(self.stage_host, orient="vertical", command=scroll_cv.yview)
+        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=18, pady=12)
+        grid_host.bind("<Configure>", lambda _e: scroll_cv.configure(scrollregion=scroll_cv.bbox("all")))
+        scroll_cv.create_window((0, 0), window=grid_host, anchor="nw")
+        scroll_cv.configure(yscrollcommand=vsb.set)
+        scroll_cv.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        scroll_cv.bind_all("<MouseWheel>", lambda e: scroll_cv.yview_scroll(-1 * (e.delta // 120), "units"))
+
+        cell_frames: dict[int, tk.Frame] = {}
+
+        def _select_photo(fno: int, path: Path):
+            self.selected_frame_no = fno
+            self.selected_photo_path = path
+            for k, cf in cell_frames.items():
+                cf.config(highlightbackground="#4A89DC" if k == fno else "#C8CCD2", highlightthickness=2 if k == fno else 1)
+            self._update_blue_bar_and_tray(rec, fno, path, exif_by_frame.get(fno), frame_map.get(fno, []))
+
+        for idx, p in enumerate(photos, start=1):
+            r_i = (idx - 1) // cols
+            c_i = (idx - 1) % cols
+            card = tk.Frame(grid_host, bg="#FFFFFF", highlightbackground="#C8CCD2", highlightthickness=1, padx=3, pady=3, cursor="hand2")
+            card.grid(row=r_i, column=c_i, padx=8, pady=8, sticky="n")
+            cell_frames[idx] = card
+
+            try:
+                im = Image.open(p)
+                im.thumbnail((thumb_w, thumb_h), Image.LANCZOS)
+                tk_im = ImageTk.PhotoImage(im)
+                self._thumb_refs.append(tk_im)
+                img_lbl = tk.Label(card, image=tk_im, bg="#1C2026", width=thumb_w, height=thumb_h)
+            except Exception:
+                img_lbl = tk.Label(card, text="无法预览", bg="#1C2026", fg="#9AA2AF", width=18, height=7)
+            img_lbl.pack()
+
+            fm = exif_by_frame.get(idx)
+            gps_tag = " 📍" if (fm and fm.get("latitude") is not None) else ""
+            cap = tk.Label(card, text=f"#{idx:02d}{gps_tag} {p.name[:13]}", font=("Consolas", 8), bg="#FFFFFF", fg=s.muted)
+            cap.pack(anchor="w", pady=(2, 0))
+
+            for w in (card, img_lbl, cap):
+                w.bind("<Button-1>", lambda _e, fno=idx, path=p: _select_photo(fno, path))
+                w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: self._open_photo_viewer(path, fno, rec, frame_map, exif_by_frame.get(fno)))
+
+        init_fno = self.selected_frame_no if (self.selected_frame_no and self.selected_frame_no <= len(photos)) else 1
+        _select_photo(init_fno, photos[init_fno - 1])
+
+    # =========================================================================
+    # 灯箱大图 / GPS 坐标台 / 库存 / 相机 / 局域网扫码同步
+    # =========================================================================
+    def _open_photo_viewer(self, path: Path, frame_no: int, rec: dict, frame_map: dict[int, list[str]], fmeta: dict | None):
+        win = tk.Toplevel(self)
+        win.title(f"#{frame_no:02d} {path.name} — {rec['filmName']} · {rec['camera']}")
+        win.geometry("980x760")
+        win.configure(bg="#181B20")
+        apply_windows_glass(win, dark_mode=True)
+
+        im = Image.open(path)
+        im.thumbnail((920, 610), Image.LANCZOS)
+        tk_im = ImageTk.PhotoImage(im)
+        lbl = tk.Label(win, image=tk_im, bg="#181B20")
+        lbl.image = tk_im
+        lbl.pack(expand=True, pady=12)
+
+        notes = frame_map.get(frame_no, [])
+        footer_text = f"第 {frame_no} 张  |  {rec['filmName']}  |  {rec['camera']}"
+        has_gps = bool(fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None)
+        if has_gps:
+            footer_text += f"  |  📍 GPS: {fmeta['latitude']:.6f}, {fmeta['longitude']:.6f}"
+        if notes:
+            footer_text += "\n📝 笔记：" + " ; ".join(notes)
+        tk.Label(win, text=footer_text, font=("Microsoft YaHei UI", 10), bg="#181B20", fg="#F2F4F8", pady=6).pack()
+
+        act_bar = tk.Frame(win, bg="#181B20", pady=6)
+        act_bar.pack()
+        PicasaPillButton(
+            act_bar, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 14), variant="blue", height=28, radius=7, parent_bg="#181B20",
+            command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta, on_saved=win.destroy),
+        ).pack(side="left", padx=6)
+        if has_gps:
+            PicasaPillButton(
+                act_bar, text="在地图中查看", variant="green", height=28, radius=7, parent_bg="#181B20",
+                command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])),
+            ).pack(side="left", padx=6)
+
+    def _link_folder_for_roll(self, rec: dict):
+        chosen = filedialog.askdirectory(title=f"为「{rec['filmName']}」选择本地冲扫成片文件夹")
+        if not chosen:
+            return
+        root = self.store.get_setting("album_root", "")
+        rel_val = chosen
+        if root:
+            try:
+                rel_val = str(Path(chosen).resolve().relative_to(Path(root).resolve()))
+            except Exception:
+                rel_val = chosen
+        self.store.set_record_album_path(rec["syncId"], rel_val)
+        self._refresh_view()
+
+    def _run_write_exif(self, rec: dict, frame_exif: list[dict]):
+        album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
+        if not album_dir:
+            messagebox.showinfo("提示", "请先为这一卷关联本地冲扫成片文件夹。")
+            return
+        preview = preview_roll_exif_mapping(album_dir, frame_exif)
+        if preview["jpg_count"] == 0:
+            messagebox.showinfo("提示", "当前目录下未找到可写入 EXIF 的 JPG 文件。")
+            return
+        if preview["count_mismatch"]:
+            messagebox.showwarning(
+                "帧数不匹配 · 已中止写入",
+                f"当前目录共有 {preview['jpg_count']} 张 JPG，但记录了 {preview['exif_entry_count']} 帧（最大帧号 #{preview['max_frame']}）。\n\n"
+                "为防止 GPS 坐标与拍摄时间错标到错误照片，系统已拒绝自动写入。",
+            )
+            return
+        gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None)
+        ok = messagebox.askyesno(
+            "写入前预览 · 确认批量写入 EXIF + GPS？",
+            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 帧）\n示例映射：#01 → {preview['sample_first_jpg']}\n\n是否继续？",
+        )
+        if not ok:
+            return
+        written, gps_written, skipped, failed = write_roll_exif(album_dir, rec, frame_exif)
+        messagebox.showinfo("EXIF / GPS 写入完成", f"成功写入 {written} 张 JPG（含 GPS {gps_written} 帧），跳过 {skipped} 张，失败 {failed} 张。")
+
+    def _import_csv_for_roll(self, rec: dict):
+        p = filedialog.askopenfilename(title="选择手机端导出的 ExifTool CSV 文件", filetypes=[("CSV 文件", "*.csv")])
+        if not p:
+            return
+        rid = rec.get("id")
+        if rid is None:
+            return
+        try:
+            entries = import_exif_csv_for_record(Path(p), int(rid))
+            count = self.store.upsert_frame_exif_entries(entries)
+            messagebox.showinfo("导入成功", f"已为本卷导入 {count} 帧 EXIF / GPS 元数据。")
+            self._refresh_view()
+        except Exception as e:
+            messagebox.showerror("导入失败", str(e))
+
+    def _export_gpx_for_roll(self, rec: dict, frame_exif: list[dict]):
+        gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None)
+        if gps_cnt == 0:
+            messagebox.showinfo("暂无 GPS 坐标", "本卷暂无帧级 GPS 坐标，请先扫码同步、导入 GPX 或手动设置 GPS。")
+            return
+        p = filedialog.asksaveasfilename(title="导出 Lightroom GPX 轨迹", defaultextension=".gpx", initialfile=f"RollEase_{rec['filmName'].replace(' ', '_')}.gpx", filetypes=[("GPX 轨迹文件", "*.gpx")])
+        if not p:
+            return
+        Path(p).write_text(export_roll_gpx(rec, frame_exif), encoding="utf-8")
+        messagebox.showinfo("导出成功", f"已导出 {gps_cnt} 个 GPS 航点至：\n{p}")
+
+    def _open_gps_in_map(self, lat: float, lon: float):
+        webbrowser.open(f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=16/{lat:.6f}/{lon:.6f}")
+
+    def _import_gpx_for_roll(self, rec: dict):
+        p = filedialog.askopenfilename(title="选择 GPX 轨迹/航点文件", filetypes=[("GPX 轨迹文件", "*.gpx"), ("所有文件", "*.*")])
+        if not p:
+            return
+        rid = rec.get("id")
+        if rid is None:
+            return
+        try:
+            entries = import_gpx_for_record(Path(p), int(rid), total_frames=int(rec.get("totalFrames") or 36), camera=str(rec.get("camera") or ""))
+            count = self.store.upsert_frame_exif_entries(entries)
+            messagebox.showinfo("导入成功", f"已从 GPX 为「{rec['filmName']}」导入 {count} 帧 GPS 坐标！")
+            self._refresh_view()
+        except Exception as e:
+            messagebox.showerror("GPX 导入失败", str(e))
+
+    def _edit_single_frame_gps_dialog(self, rec: dict, frame_no: int, fmeta: dict | None, on_saved=None):
+        s = self.skin
+        rid = rec.get("id")
+        if rid is None:
+            return
+        dlg = tk.Toplevel(self)
+        dlg.title(f"编辑第 #{frame_no:02d} 帧 GPS — {rec['filmName']}")
+        dlg.geometry("460x260")
+        dlg.configure(bg=s.bg)
+        dlg.transient(self)
+        dlg.grab_set()
+        apply_windows_glass(dlg)
+
+        card_outer, card = make_picasa_card(dlg, s, padx=16, pady=14)
+        card_outer.pack(fill="both", expand=True, padx=14, pady=14)
+        tk.Label(card, text=f"第 #{frame_no:02d} 帧 GPS 坐标（支持直接粘贴经纬度或 Google 地图链接）", font=("Microsoft YaHei UI", 9, "bold"), bg=s.surface, fg=s.text, wraplength=390, justify="left").pack(anchor="w")
+
+        init_val = f"{float(fmeta['latitude']):.6f}, {float(fmeta['longitude']):.6f}" if (fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None) else ""
+        coord_var = tk.StringVar(value=init_val)
+        ent = tk.Entry(card, textvariable=coord_var, font=("Consolas", 11), bg=s.surface_alt, fg=s.text)
+        ent.pack(fill="x", pady=(10, 4), ipady=5)
+        ent.focus_set()
+        tk.Label(card, text="示例：35.6762, 139.6503  或  https://maps.google.com/@35.6762,139.6503,16z", font=("Microsoft YaHei UI", 8), bg=s.surface, fg=s.muted).pack(anchor="w")
+
+        def _do_save():
+            try:
+                lat, lon = parse_gps_text(coord_var.get())
+            except ValueError as err:
+                messagebox.showwarning("坐标格式错误", str(err), parent=dlg)
+                return
+            self.store.set_frame_gps(int(rid), frame_no, lat, lon, camera=str(rec.get("camera") or ""))
+            dlg.destroy()
+            if on_saved:
+                on_saved()
+            self._refresh_view()
+
+        def _do_clear():
+            self.store.clear_frame_gps(int(rid), frame_no)
+            dlg.destroy()
+            if on_saved:
+                on_saved()
+            self._refresh_view()
+
+        btn_row = tk.Frame(card, bg=s.surface)
+        btn_row.pack(fill="x", pady=(16, 0))
+        PicasaPillButton(btn_row, text="保存 GPS", variant="green", height=28, radius=7, parent_bg=s.surface, command=_do_save).pack(side="left")
+        PicasaPillButton(btn_row, text="清除本帧 GPS", height=28, radius=7, parent_bg=s.surface, command=_do_clear).pack(side="left", padx=8)
+        PicasaPillButton(btn_row, text="取消", height=28, radius=7, parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+
+    def _batch_set_gps_dialog(self, rec: dict):
+        s = self.skin
+        rid = rec.get("id")
+        if rid is None:
+            return
+        total = int(rec.get("totalFrames") or 36)
+        dlg = tk.Toplevel(self)
+        dlg.title(f"批量设置 GPS — {rec['filmName']}")
+        dlg.geometry("480x290")
+        dlg.configure(bg=s.bg)
+        dlg.transient(self)
+        dlg.grab_set()
+        apply_windows_glass(dlg)
+
+        card_outer, card = make_picasa_card(dlg, s, padx=16, pady=14)
+        card_outer.pack(fill="both", expand=True, padx=14, pady=14)
+        tk.Label(card, text="为整卷或指定帧区间批量写入 GPS 坐标", font=("Microsoft YaHei UI", 10, "bold"), bg=s.surface, fg=s.text).pack(anchor="w")
+
+        range_row = tk.Frame(card, bg=s.surface)
+        range_row.pack(fill="x", pady=(10, 6))
+        tk.Label(range_row, text="起始帧 #", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left")
+        start_var = tk.StringVar(value="1")
+        tk.Entry(range_row, textvariable=start_var, width=6, font=("Consolas", 10), bg=s.surface_alt, fg=s.text).pack(side="left", padx=(4, 14))
+        tk.Label(range_row, text="结束帧 #", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left")
+        end_var = tk.StringVar(value=str(total))
+        tk.Entry(range_row, textvariable=end_var, width=6, font=("Consolas", 10), bg=s.surface_alt, fg=s.text).pack(side="left", padx=4)
+
+        tk.Label(card, text="GPS 坐标（纬度, 经度 或粘贴地图链接）：", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(6, 4))
+        coord_var = tk.StringVar(value="")
+        ent = tk.Entry(card, textvariable=coord_var, font=("Consolas", 11), bg=s.surface_alt, fg=s.text)
+        ent.pack(fill="x", ipady=5)
+        ent.focus_set()
+
+        def _apply():
+            try:
+                lat, lon = parse_gps_text(coord_var.get())
+                f1 = max(1, int(start_var.get().strip()))
+                f2 = max(f1, int(end_var.get().strip()))
+            except ValueError as err:
+                messagebox.showwarning("输入无效", str(err), parent=dlg)
+                return
+            n = self.store.batch_set_roll_gps(int(rid), f1, f2, lat, lon, camera=str(rec.get("camera") or ""))
+            dlg.destroy()
+            messagebox.showinfo("批量写入完成", f"已为 #{f1:02d}~#{f2:02d}（共 {n} 帧）设置 GPS：\n{lat:.6f}, {lon:.6f}")
+            self._refresh_view()
+
+        btn_row = tk.Frame(card, bg=s.surface)
+        btn_row.pack(fill="x", pady=(18, 0))
+        PicasaPillButton(btn_row, text="批量应用 GPS", variant="green", height=28, radius=7, parent_bg=s.surface, command=_apply).pack(side="left")
+        PicasaPillButton(btn_row, text="取消", height=28, radius=7, parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+
+    def _render_gps_tab(self):
+        s = self.skin
+        rec = self._current_record()
+        if not rec:
+            tk.Label(self.stage_host, text="暂无胶卷记录。", font=("Microsoft YaHei UI", 11), bg=s.bg, fg=s.muted).pack(expand=True)
+            return
+
+        frame_exif = self.store.get_frame_exif_for_record(rec)
+        exif_by_frame = {int(e["frame"]): e for e in frame_exif}
+        gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None and e.get("longitude") is not None)
+        total_frames = max(int(rec.get("totalFrames") or 36), max(exif_by_frame.keys(), default=0))
+        album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
+        photos = list_roll_photos(album_dir) if album_dir else []
+        frame_map, _ = parse_notes_by_frame(rec.get("shootNote"))
+
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=20, pady=12)
+        hdr.pack(fill="x")
+        ic = self.assets.get_picasa_icon("gps", 36)
+        if ic:
+            tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 12))
+        col = tk.Frame(hdr, bg=s.bg)
+        col.pack(side="left", fill="x", expand=True)
+        tk.Label(col, text=f"{rec['filmName']} — GPS 帧级坐标工作台", font=("Georgia", 13, "bold"), bg=s.bg, fg=s.text).pack(anchor="w")
+        tk.Label(col, text=f"相机：{rec['camera']}  ·  已标记 GPS：{gps_cnt} / {total_frames} 帧  ·  双击任意帧编辑或粘贴地图链接", font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="w")
+        PicasaPillButton(hdr, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=26, radius=6, parent_bg=s.bg).pack(side="right", padx=3)
+        PicasaPillButton(hdr, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=26, radius=6, parent_bg=s.bg).pack(side="right", padx=3)
+
+        tbl_outer, tbl_box = make_picasa_card(self.stage_host, s, padx=6, pady=6)
+        tbl_outer.pack(fill="both", expand=True, padx=18, pady=(0, 14))
+
+        cols = ("frame", "photo", "lat", "lon", "time", "note")
+        tree = ttk.Treeview(tbl_box, columns=cols, show="headings", style="RollEase.Treeview")
+        for cid, cname, cw in [("frame", "帧号", 62), ("photo", "对应成片文件", 170), ("lat", "纬度 (Lat)", 112), ("lon", "经度 (Lon)", 112), ("time", "拍摄时间", 140), ("note", "帧备注", 220)]:
+            tree.heading(cid, text=cname)
+            tree.column(cid, width=cw, anchor="center" if cid in ("frame", "lat", "lon") else "w")
+        vsb = ttk.Scrollbar(tbl_box, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+
+        for fno in range(1, total_frames + 1):
+            fm = exif_by_frame.get(fno)
+            photo_name = photos[fno - 1].name if fno <= len(photos) else "（未关联成片）"
+            lat_s = f"{float(fm['latitude']):.6f}" if (fm and fm.get("latitude") is not None) else "—"
+            lon_s = f"{float(fm['longitude']):.6f}" if (fm and fm.get("longitude") is not None) else "—"
+            ts_s = datetime.datetime.fromtimestamp(int(fm["timestampMs"]) / 1000.0).strftime("%Y-%m-%d %H:%M") if (fm and fm.get("timestampMs")) else "—"
+            notes_txt = " ; ".join(([str(fm["note"])] if (fm and fm.get("note")) else []) + frame_map.get(fno, []))
+            tree.insert("", "end", iid=str(fno), values=(f"#{fno:02d}", photo_name, lat_s, lon_s, ts_s, notes_txt))
+
+        def _edit_sel(_e=None):
+            sel = tree.selection()
+            if sel:
+                fno = int(sel[0])
+                self.selected_frame_no = fno
+                self._edit_single_frame_gps_dialog(rec, fno, exif_by_frame.get(fno))
+
+        def _on_sel(_e=None):
+            sel = tree.selection()
+            if sel:
+                fno = int(sel[0])
+                self.selected_frame_no = fno
+                p = photos[fno - 1] if fno <= len(photos) else None
+                self._update_blue_bar_and_tray(rec, fno, p, exif_by_frame.get(fno), frame_map.get(fno, []))
+
+        tree.bind("<<TreeviewSelect>>", _on_sel)
+        tree.bind("<Double-1>", _edit_sel)
+
+    def _render_stock_tab(self):
+        s = self.skin
+        films = self.store.get_films(in_stock_only=True)
+        wrap = tk.Frame(self.stage_host, bg=s.bg, padx=18, pady=14)
+        wrap.pack(fill="both", expand=True)
+        hdr = tk.Frame(wrap, bg=s.bg)
+        hdr.pack(fill="x", pady=(0, 10))
+        ic = self.assets.get_picasa_icon("film_stock", 32)
+        if ic:
+            tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 10))
+        tk.Label(hdr, text=f"在库胶卷总览（共 {len(films)} 卷）", font=("Georgia", 13, "bold"), bg=s.bg, fg=s.text).pack(side="left")
+
+        outer, box = make_picasa_card(wrap, s, padx=6, pady=6)
+        outer.pack(fill="both", expand=True)
+        cols = ("name", "format", "location", "expiry", "price", "note")
+        tree = ttk.Treeview(box, columns=cols, show="headings", style="RollEase.Treeview")
+        for col, title, w in [("name", "胶卷型号", 240), ("format", "画幅", 80), ("location", "存放位置", 110), ("expiry", "有效期至", 120), ("price", "单价", 80), ("note", "备注", 300)]:
+            tree.heading(col, text=title)
+            tree.column(col, width=w, anchor="center" if col in ("format", "location", "expiry", "price") else "w")
+        for f in films:
+            price = f"¥{f['purchasePrice']}" if f.get("purchasePrice") is not None else "—"
+            tree.insert("", "end", values=(f["name"], f.get("format") or "135", f["location"], fmt_date(f["expiryDateMillis"]), price, f.get("note") or ""))
+        tree.pack(fill="both", expand=True)
+
+    def _render_cameras_tab(self):
+        s = self.skin
+        cams = self.store.get_cameras()
+        wrap = tk.Frame(self.stage_host, bg=s.bg, padx=18, pady=14)
+        wrap.pack(fill="both", expand=True)
+        hdr = tk.Frame(wrap, bg=s.bg)
+        hdr.pack(fill="x", pady=(0, 10))
+        ic = self.assets.get_picasa_icon("camera", 32)
+        if ic:
+            tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 10))
+        tk.Label(hdr, text=f"我的相机库（共 {len(cams)} 台）", font=("Georgia", 13, "bold"), bg=s.bg, fg=s.text).pack(side="left")
+
+        for cam in cams:
+            outer, card = make_picasa_card(wrap, s, padx=14, pady=10)
+            outer.pack(fill="x", pady=4)
+            logo = self.assets.get_cam_logo(cam.get("logoKey"), 24)
+            if logo:
+                tk.Label(card, image=logo, bg=s.surface).pack(side="left", padx=(0, 12))
+            tk.Label(card, text=f"{cam['name']}   [{cam['format']}]", font=("Microsoft YaHei UI", 11, "bold"), bg=s.surface, fg=s.text).pack(side="left")
+            if cam.get("note"):
+                tk.Label(card, text=f"·  {cam['note']}", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left", padx=10)
+
+    def _append_lan_log(self, msg: str):
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        self._lan_logs.append(f"[{ts}] {msg}")
+        self._lan_logs = self._lan_logs[-20:]
+        if self.current_tab == "sync":
+            self._switch_tab("sync")
+
+    def _toggle_lan_sync(self):
+        if self.lan_server.is_running:
+            self.lan_server.stop()
+        else:
+            self.lan_server.start()
+        self._switch_tab("sync")
+
+    def _render_sync_tab(self):
+        s = self.skin
+        wrap = tk.Frame(self.stage_host, bg=s.bg, padx=20, pady=14)
+        wrap.pack(fill="both", expand=True)
+
+        lan_outer, lan_card = make_picasa_card(wrap, s, padx=18, pady=14)
+        lan_outer.pack(fill="x", pady=(0, 12))
+        hdr = tk.Frame(lan_card, bg=s.surface)
+        hdr.pack(fill="x", pady=(0, 6))
+        ic = self.assets.get_picasa_icon("sync", 28)
+        if ic:
+            tk.Label(hdr, image=ic, bg=s.surface).pack(side="left", padx=(0, 10))
+        tk.Label(hdr, text="局域网 Wi-Fi 扫码自动同步（免注册、不经云端）", font=("Microsoft YaHei UI", 11, "bold"), bg=s.surface, fg=s.text).pack(side="left")
+        tk.Label(lan_card, text="开启后，用手机「不胶虑 → 设置 → 局域网扫码同步」或系统相机一扫下方二维码，即可自动双向合并胶卷库存、相机、装拍记录与帧级 GPS。", font=("Microsoft YaHei UI", 8), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(0, 10))
+
+        lan_row = tk.Frame(lan_card, bg=s.surface)
+        lan_row.pack(fill="x")
+        running = self.lan_server.is_running
+        PicasaPillButton(
+            lan_row, text="停止局域网服务" if running else "启动局域网扫码同步",
+            variant="silver" if running else "green", height=30, radius=7, parent_bg=s.surface, command=self._toggle_lan_sync,
+        ).pack(side="left")
+
+        if running:
+            tk.Label(lan_row, text=f"  地址：{self.lan_server.url}    |    6 位动态 PIN：{self.lan_server.pin}", font=("Consolas", 10, "bold"), bg=s.surface, fg=s.text).pack(side="left", padx=12)
+            PicasaPillButton(
+                lan_row, text="复制地址", height=28, radius=7, parent_bg=s.surface,
+                command=lambda: (self.clipboard_clear(), self.clipboard_append(self.lan_server.url), messagebox.showinfo("已复制", f"已复制局域网地址：\n{self.lan_server.url}")),
+            ).pack(side="right")
+
+            qr_wrap = tk.Frame(lan_card, bg=s.surface_alt, highlightbackground=s.border, highlightthickness=1, padx=14, pady=12)
+            qr_wrap.pack(fill="x", pady=(12, 0))
+            try:
+                import qrcode
+                qr_img = qrcode.make(self.lan_server.qr_payload).convert("RGB").resize((164, 164), Image.Resampling.NEAREST)
+                qr_tk = ImageTk.PhotoImage(qr_img)
+                self._ui_refs.append(qr_tk)
+                qr_frame = tk.Frame(qr_wrap, bg="#FFFFFF", padx=6, pady=6, highlightbackground=s.border, highlightthickness=1)
+                qr_frame.pack(side="left")
+                tk.Label(qr_frame, image=qr_tk, bg="#FFFFFF").pack()
+            except Exception as exc:
+                tk.Label(qr_wrap, text=f"二维码生成失败：{exc}", bg=s.surface_alt, fg=s.muted).pack(side="left")
+
+            qr_info = tk.Frame(qr_wrap, bg=s.surface_alt, padx=16)
+            qr_info.pack(side="left", fill="both", expand=True)
+            tk.Label(qr_info, text="📷 手机一扫自动双向同步", font=("Microsoft YaHei UI", 11, "bold"), bg=s.surface_alt, fg=s.text).pack(anchor="w")
+            tk.Label(
+                qr_info,
+                text=(
+                    "1. 确保手机与电脑连接同一个 Wi-Fi 局域网\n"
+                    "2. 打开手机「不胶虑 → 设置 → 局域网扫码同步」或直接用系统相机扫码\n"
+                    "3. 自动合并胶卷库存、相机库、装拍记录与全部帧级 GPS 坐标\n"
+                    f"4. 动态配对 PIN：{self.lan_server.pin}（输错 5 次自动重置）"
+                ),
+                font=("Microsoft YaHei UI", 9),
+                bg=s.surface_alt,
+                fg=s.muted,
+                justify="left",
+            ).pack(anchor="w", pady=(6, 0))
+
+        if self._lan_logs:
+            tk.Label(lan_card, text="\n".join(self._lan_logs[-4:]), font=("Consolas", 8), bg=s.surface_alt, fg=s.muted, justify="left", anchor="w", padx=10, pady=6).pack(fill="x", pady=(10, 0))
+
+        wd_outer, card = make_picasa_card(wrap, s, padx=18, pady=14)
+        wd_outer.pack(fill="x")
+        tk.Label(card, text="☁ 个人 WebDAV 云盘（坚果云 / NAS）与本地成片总根目录", font=("Microsoft YaHei UI", 10, "bold"), bg=s.surface, fg=s.text).pack(anchor="w", pady=(0, 8))
+        fields = [
+            ("wd_url", "WebDAV 服务器地址", "https://dav.jianguoyun.com/dav/"),
+            ("wd_user", "WebDAV 账号 / 邮箱", ""),
+            ("wd_pass", "WebDAV 应用密码", ""),
+            ("wd_path", "同步文件名", "FilmStock/backup.json"),
+            ("album_root", "本地成片总根目录（换机便携）", ""),
+        ]
+        entries: dict[str, tk.Entry] = {}
+        for key, label, default in fields:
+            row = tk.Frame(card, bg=s.surface)
+            row.pack(fill="x", pady=3)
+            tk.Label(row, text=label, width=26, anchor="w", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left")
+            ent = tk.Entry(row, font=("Consolas", 9), bg=s.surface_alt, fg=s.text, insertbackground=s.text, show="*" if key == "wd_pass" else "")
+            ent.insert(0, self.store.get_setting(key, default))
+            ent.pack(side="left", fill="x", expand=True, ipady=3)
+            if key == "album_root":
+                PicasaPillButton(row, text="选择目录", height=25, radius=6, parent_bg=s.surface, command=lambda e=ent: self._pick_dir_into(e)).pack(side="left", padx=(6, 0))
+            entries[key] = ent
+
+        def _save_cfg():
+            for k, e in entries.items():
+                self.store.set_setting(k, e.get().strip())
+            messagebox.showinfo("已保存", "WebDAV 与成片总目录配置已保存。")
+
+        btn_row = tk.Frame(card, bg=s.surface)
+        btn_row.pack(fill="x", pady=(12, 0))
+        PicasaPillButton(btn_row, text="保存配置", height=28, radius=7, parent_bg=s.surface, command=_save_cfg).pack(side="left")
+        PicasaPillButton(btn_row, text="WebDAV 双向合并", variant="blue", height=28, radius=7, parent_bg=s.surface, command=lambda: (_save_cfg(), self._sync_webdav())).pack(side="left", padx=8)
+        PicasaPillButton(btn_row, text="导出本地 JSON", height=28, radius=7, parent_bg=s.surface, command=self._export_json_file).pack(side="right")
+
+    def _pick_dir_into(self, entry: tk.Entry):
+        d = filedialog.askdirectory(title="选择本地成片总根目录")
+        if d:
+            entry.delete(0, "end")
+            entry.insert(0, d)
+
+    def _import_json_file(self):
+        p = filedialog.askopenfilename(title="选择手机端导出的 Sync v4 JSON 备份", filetypes=[("JSON 文件", "*.json")])
+        if not p:
+            return
+        try:
+            data = json.loads(Path(p).read_text(encoding="utf-8"))
+            summary = self.store.merge_v4_dict(data)
+            messagebox.showinfo("合并导入成功", f"已无损合并（按 syncId Last-Write-Wins）：\n胶卷 {summary['films']} 卷 · 相机 {summary['cameras']} 台 · 装拍 {summary['records']} 条 · EXIF/GPS {summary['frameExifLogs']} 帧")
+            self._refresh_view()
+        except Exception as e:
+            messagebox.showerror("导入失败", str(e))
+
+    def _export_json_file(self):
+        p = filedialog.asksaveasfilename(title="导出 Sync v4 JSON 备份", defaultextension=".json", initialfile=f"RollEase_Desktop_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.json", filetypes=[("JSON 文件", "*.json")])
+        if not p:
+            return
+        Path(p).write_text(json.dumps(self.store.build_v4_json_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        messagebox.showinfo("导出成功", f"已导出完整 Sync v4 备份至：\n{p}")
+
+    def _sync_webdav(self):
+        import requests
+        url = self.store.get_setting("wd_url", "").rstrip("/")
+        user = self.store.get_setting("wd_user", "")
+        pwd = self.store.get_setting("wd_pass", "")
+        rel = self.store.get_setting("wd_path", "FilmStock/backup.json").lstrip("/")
+        if not url or not user or not pwd:
+            messagebox.showwarning("配置不完整", "请先填写 WebDAV 地址、账号与应用密码。")
+            return
+        target = f"{url}/{rel}"
+        try:
+            r_get = requests.get(target, auth=(user, pwd), timeout=15)
+            if r_get.status_code == 200 and r_get.text.strip():
+                self.store.merge_v4_dict(json.loads(r_get.text))
+            merged = self.store.build_v4_json_dict()
+            r_put = requests.put(target, data=json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8"), auth=(user, pwd), headers={"Content-Type": "application/json; charset=utf-8"}, timeout=15)
+            if r_put.status_code in (200, 201, 204):
+                messagebox.showinfo("WebDAV 双向合并成功", f"已完成云端拉取合并并上传最新 Sync v4：\n{target}")
+                self._refresh_view()
+            else:
+                messagebox.showerror("上传失败", f"WebDAV 返回状态码 {r_put.status_code}")
+        except Exception as e:
+            messagebox.showerror("WebDAV 同步失败", str(e))
+
+
+if __name__ == "__main__":
+    app = RollEaseDesktopApp()
+    app.mainloop()
