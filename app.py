@@ -2434,6 +2434,14 @@ class RollEaseDesktopApp(tk.Tk):
     def _render_darkroom_tab(self):
         """翻拍底片冲扫暗房（100% 原创光学密度反相 + 简易暗房调色 + 非破坏性单张/整卷批量输出）。"""
         s = self.skin
+        if self._darkroom_render_job is not None:
+            try:
+                self.after_cancel(self._darkroom_render_job)
+            except Exception:
+                pass
+            self._darkroom_render_job = None
+        for w in self.stage_host.winfo_children():
+            w.destroy()
         rec = self._current_record()
         album_dir = self.store.resolve_album_dir(rec.get("albumRelPath")) if rec else None
         photos = list_roll_photos(album_dir) if album_dir else []

@@ -545,10 +545,13 @@ def test_ui_zoom_pan_and_zero_flash():
             win.update()
             assert getattr(win, "_active_map_widget", None) is not None
 
-            # V0.3.0: 翻拍冲扫暗房标签页挂载与实时渲染验证
+            # V0.3.0 / V0.3.1: 翻拍冲扫暗房标签页挂载与防重复堆叠验证
             win._switch_tab("darkroom")
+            win._render_darkroom_tab()
+            win._render_darkroom_tab()
             win.update()
             assert win._active_zoom_canvas is not None
+            assert len(win.stage_host.winfo_children()) == 1, len(win.stage_host.winfo_children())
             win.withdraw()
         finally:
             win._on_close()
