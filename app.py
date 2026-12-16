@@ -174,7 +174,7 @@ class RollEaseDesktopApp(tk.Tk):
         self._grid_reflow_job: str | None = None
         self._lan_logs: list[str] = []
         self._search_var = tk.StringVar(value="")
-        self._thumb_size_var = tk.IntVar(value=120)
+        self._thumb_size_var = tk.IntVar(value=28)  # 0..100 自适应缩放百分比（大图平铺与分栏均可拉满全宽）
         self._filter_only_gps = False
         self._filter_only_linked = False
         self._filter_only_starred = False
@@ -182,7 +182,9 @@ class RollEaseDesktopApp(tk.Tk):
         self._full_zoom: float = 0.0  # 0.0 = 适应窗口；>0 = 实际倍率（1.0 / 1.5 / 2.0）
         self._filmstrip_refs: list[ImageTk.PhotoImage] = []
         self._collapsed_sections: set[str] = set()
+        self._preview_pil_cache: OrderedDict[tuple[str, int, int], Image.Image] = OrderedDict()
         self._thumb_cache: OrderedDict[tuple[str, int, int, int, int], ImageTk.PhotoImage] = OrderedDict()
+        self._active_grid_resize_cb = None
         self._lan_event_queue: queue.Queue = queue.Queue()
         self._lan_log_lbl: tk.Label | None = None
         self._active_wheel_canvas: tk.Canvas | None = None
@@ -432,8 +434,8 @@ class RollEaseDesktopApp(tk.Tk):
         self._ui_refs.append(zoom_ic)
         tk.Label(right_dock, image=zoom_ic, bg=s.chrome_bg).pack(side="left", padx=(0, 4))
         PicasaZoomSlider(
-            right_dock, variable=self._thumb_size_var, min_val=90, max_val=220, width=146, height=26,
-            command=self._on_zoom_changed, parent_bg=s.chrome_bg,
+            right_dock, variable=self._thumb_size_var, min_val=0, max_val=100, width=146, height=26,
+            command=self._on_zoom_changed, on_release=self._on_zoom_released, parent_bg=s.chrome_bg,
         ).pack(side="left", padx=(0, 12))
 
         PicasaSegmentedBar(
@@ -588,21 +590,46 @@ class RollEaseDesktopApp(tk.Tk):
             im = im.rotate(-deg, expand=True)
         return im
 
-    def _get_cached_thumb(self, path: Path, thumb_w: int, thumb_h: int) -> ImageTk.PhotoImage:
+    def _get_base_preview_pil(self, path: Path) -> Image.Image:
+        """缓存单张 640px 内存预览图，拖动缩放滑块时零磁盘 I/O、毫秒级响应。"""
         key_str = str(path.resolve()).lower()
         mtime_ns = path.stat().st_mtime_ns
         rot = self.store.get_photo_rotations().get(key_str, 0)
-        ck = (key_str, mtime_ns, thumb_w, thumb_h, rot)
-        cached = self._thumb_cache.get(ck)
+        ck = (key_str, mtime_ns, rot)
+        cached = self._preview_pil_cache.get(ck)
         if cached is not None:
-            self._thumb_cache.move_to_end(ck)
+            self._preview_pil_cache.move_to_end(ck)
             return cached
         im = self._load_preview_pil(path)
-        im.thumbnail((thumb_w, thumb_h), Image.LANCZOS)
+        if max(im.width, im.height) > 640:
+            im.thumbnail((640, 640), Image.LANCZOS)
+        self._preview_pil_cache[ck] = im
+        while len(self._preview_pil_cache) > 160:
+            self._preview_pil_cache.popitem(last=False)
+        return im
+
+    def _get_cached_thumb(self, path: Path, thumb_w: int, thumb_h: int, fast: bool = False) -> ImageTk.PhotoImage:
+        key_str = str(path.resolve()).lower()
+        mtime_ns = path.stat().st_mtime_ns
+        rot = self.store.get_photo_rotations().get(key_str, 0)
+        # 量化尺寸到 4px 步进，提高缓存命中率
+        qw = max(32, (thumb_w // 4) * 4)
+        qh = max(24, (thumb_h // 4) * 4)
+        ck = (key_str, mtime_ns, qw, qh, rot)
+        if not fast:
+            cached = self._thumb_cache.get(ck)
+            if cached is not None:
+                self._thumb_cache.move_to_end(ck)
+                return cached
+        base = self._get_base_preview_pil(path)
+        im = base.copy()
+        resamp = Image.Resampling.BILINEAR if fast else Image.Resampling.LANCZOS
+        im.thumbnail((thumb_w, thumb_h), resamp)
         tk_im = ImageTk.PhotoImage(im)
-        self._thumb_cache[ck] = tk_im
-        while len(self._thumb_cache) > 600:
-            self._thumb_cache.popitem(last=False)
+        if not fast:
+            self._thumb_cache[ck] = tk_im
+            while len(self._thumb_cache) > 600:
+                self._thumb_cache.popitem(last=False)
         return tk_im
 
     def _shortcut_star_selected(self):
@@ -676,7 +703,24 @@ class RollEaseDesktopApp(tk.Tk):
                 self.after_cancel(self._zoom_refresh_job)
             except Exception:
                 pass
-        self._zoom_refresh_job = self.after(100, self._render_picasa_album_wall)
+        if self._active_grid_resize_cb is not None:
+            # 拖动过程中 28ms 极速就地缩放（不销毁页面、零磁盘 I/O）
+            self._zoom_refresh_job = self.after(28, lambda: self._active_grid_resize_cb(True) if self._active_grid_resize_cb else None)
+        else:
+            self._zoom_refresh_job = self.after(80, self._render_picasa_album_wall)
+
+    def _on_zoom_released(self, _val=None):
+        if self.current_tab != "albums":
+            return
+        if self._zoom_refresh_job is not None:
+            try:
+                self.after_cancel(self._zoom_refresh_job)
+            except Exception:
+                pass
+            self._zoom_refresh_job = None
+        if self._active_grid_resize_cb is not None:
+            # 松手后用 LANCZOS 做一次最终高清重采样
+            self._active_grid_resize_cb(False)
 
     # =========================================================================
     # 左侧 Picasa 3 目录树（纯净只放照片文件夹分类，工具全在顶栏/底栏；支持右键菜单）
@@ -723,17 +767,24 @@ class RollEaseDesktopApp(tk.Tk):
                 ic_w.config(bg=bg)
 
         def _bind_row_hover(kind: str, key: str, row_w: tk.Frame, lbl_w: tk.Label, cnt_w: tk.Label | None, ic_w: tk.Label | None):
-            # 仅在父容器 row 上绑定 <Enter>/<Leave>，彻底根治鼠标在图标/文字/计数之间移动导致的闪烁抖动！
+            # Windows Tkinter 鼠标移入子 Label 时会给父 Frame 触发 <Leave>(NotifyInferior)，
+            # 用屏幕绝对坐标包围盒判定指针是否真正离开本行，100% 数学级根治闪烁！
             def _on_enter(_e):
                 if not _is_row_selected(kind, key):
                     _paint_row(row_w, lbl_w, cnt_w, ic_w, "hover")
 
-            def _on_leave(_e):
+            def _on_leave(e):
+                if not row_w.winfo_exists():
+                    return
+                rx, ry = row_w.winfo_rootx(), row_w.winfo_rooty()
+                if rx <= e.x_root < rx + row_w.winfo_width() and ry <= e.y_root < ry + row_w.winfo_height():
+                    return
                 if not _is_row_selected(kind, key):
                     _paint_row(row_w, lbl_w, cnt_w, ic_w, "normal")
 
-            row_w.bind("<Enter>", _on_enter)
-            row_w.bind("<Leave>", _on_leave)
+            for w in [w for w in (row_w, lbl_w, cnt_w, ic_w) if w is not None]:
+                w.bind("<Enter>", _on_enter)
+                w.bind("<Leave>", _on_leave)
             self._left_row_registry.append((kind, key, row_w, lbl_w, cnt_w, ic_w))
 
         records = self.store.get_load_records()
@@ -1008,6 +1059,7 @@ class RollEaseDesktopApp(tk.Tk):
     def _render_picasa_album_wall(self):
         s = self.skin
         self._active_select_cb = None
+        self._active_grid_resize_cb = None
         for w in self.stage_host.winfo_children():
             w.destroy()
         self._thumb_refs.clear()
@@ -1107,7 +1159,7 @@ class RollEaseDesktopApp(tk.Tk):
             return
 
         if self.view_mode == "split":
-            # 分栏预览模式（左自适应网格 + 右侧大预览与拍摄参数卡片，按 Canvas 实测宽度排布绝不裁切第 4 列）
+            # 分栏预览模式（左自适应网格，拉满缩放时单张放大至分栏全宽竖排 + 右侧大预览）
             split_pane = tk.PanedWindow(self.stage_host, orient="horizontal", bg=s.border, sashwidth=5, relief="flat")
             split_pane.pack(fill="both", expand=True, padx=10, pady=(6, 6))
 
@@ -1117,16 +1169,14 @@ class RollEaseDesktopApp(tk.Tk):
             right_preview_wrap = tk.Frame(split_pane, bg=s.surface, highlightbackground=s.border, highlightthickness=1)
             split_pane.add(right_preview_wrap, minsize=400)
 
-            thumb_w = max(90, min(168, int(self._thumb_size_var.get())))
             self._build_photo_grid_into(
-                left_grid_wrap, rec, photos, exif_by_frame, frame_map, thumb_w,
+                left_grid_wrap, rec, photos, exif_by_frame, frame_map,
                 right_preview_host=right_preview_wrap,
             )
         else:
-            # 默认模式：Picasa 3 纯白全宽大图平铺（按 Canvas 实测宽度自动 8~11 列铺满整屏）
-            thumb_w = max(90, min(220, int(self._thumb_size_var.get())))
+            # 默认模式：Picasa 3 纯白全宽自适应平铺（整卷胶片自适应铺满整个屏幕宽度）
             self._build_photo_grid_into(
-                self.stage_host, rec, photos, exif_by_frame, frame_map, thumb_w,
+                self.stage_host, rec, photos, exif_by_frame, frame_map,
                 right_preview_host=None,
             )
 
@@ -1137,15 +1187,14 @@ class RollEaseDesktopApp(tk.Tk):
         photos: list[Path],
         exif_by_frame: dict[int, dict],
         frame_map: dict[int, list[str]],
-        thumb_w: int,
         right_preview_host: tk.Frame | None = None,
     ):
         s = self.skin
-        thumb_h = int(thumb_w * 0.80)
+        is_split = right_preview_host is not None
 
         scroll_cv = tk.Canvas(parent, bg=s.bg, highlightthickness=0)
         vsb = PicasaScrollbar(parent, command=scroll_cv.yview, width=15, parent_bg=s.bg)
-        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=16, pady=12)
+        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=14, pady=10)
         grid_win_id = scroll_cv.create_window((0, 0), window=grid_host, anchor="nw")
         grid_host.bind("<Configure>", lambda _e: scroll_cv.configure(scrollregion=scroll_cv.bbox("all")))
         scroll_cv.configure(yscrollcommand=vsb.set)
@@ -1163,10 +1212,8 @@ class RollEaseDesktopApp(tk.Tk):
             tk.Label(grid_host, text="本卷暂无星标照片（选中照片按 S 或右键标星）。", font=("Microsoft YaHei UI", 10), bg=s.bg, fg=s.muted, pady=30).pack()
             return
 
-        # 单格总宽度 = thumb_w + 外框 4px + 内白边 4px + 水平间距 12px (padx=6*2)
-        cell_step = thumb_w + 22
         cell_frames: dict[int, tk.Frame] = {}
-        card_list: list[tuple[int, tk.Frame]] = []
+        card_entries: list[tuple[int, Path, tk.Frame, tk.Frame, tk.Label]] = []
 
         def _select_photo(fno: int, path: Path):
             self.selected_frame_no = fno
@@ -1182,62 +1229,123 @@ class RollEaseDesktopApp(tk.Tk):
 
         self._active_select_cb = _select_photo
 
+        def _bind_card_hover(cf: tk.Frame, fno: int, children: tuple):
+            def _enter(_e):
+                if self.selected_frame_no != fno and cf.winfo_exists():
+                    cf.config(highlightbackground="#83A7BD")
+
+            def _leave(e):
+                if not cf.winfo_exists():
+                    return
+                rx, ry = cf.winfo_rootx(), cf.winfo_rooty()
+                if rx <= e.x_root < rx + cf.winfo_width() and ry <= e.y_root < ry + cf.winfo_height():
+                    return
+                if self.selected_frame_no != fno:
+                    cf.config(highlightbackground="#E2E5EA")
+
+            for w in children:
+                w.bind("<Enter>", _enter)
+                w.bind("<Leave>", _leave)
+
         for idx, p in display_items:
-            # Picasa 3 干净相纸白边卡片（去底部小字，保留原图宽高比居中 + 12/22 留白）
             outer = tk.Frame(grid_host, bg="#FFFFFF", highlightbackground="#E2E5EA", highlightthickness=1, padx=2, pady=2, cursor="hand2")
-            inner_matte = tk.Frame(outer, bg="#FFFFFF", width=thumb_w, height=thumb_h)
+            inner_matte = tk.Frame(outer, bg="#FFFFFF", width=120, height=96)
             inner_matte.pack()
             inner_matte.pack_propagate(False)
-            cell_frames[idx] = outer
-            card_list.append((idx, outer))
-
-            try:
-                tk_im = self._get_cached_thumb(p, thumb_w, thumb_h)
-                self._thumb_refs.append(tk_im)
-                img_lbl = tk.Label(inner_matte, image=tk_im, bg="#FFFFFF")
-            except Exception:
-                img_lbl = tk.Label(inner_matte, text="无法预览", bg="#F4F5F7", fg="#8A929E")
+            img_lbl = tk.Label(inner_matte, bg="#FFFFFF")
             img_lbl.pack(expand=True)
+            cell_frames[idx] = outer
+            card_entries.append((idx, p, outer, inner_matte, img_lbl))
 
             fm = exif_by_frame.get(idx)
             for w in (outer, inner_matte, img_lbl):
                 w.bind("<Button-1>", lambda _e, fno=idx, path=p: _select_photo(fno, path))
                 w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: (_select_photo(fno, path), self._set_view_mode("full")))
                 w.bind("<Button-3>", lambda e, fno=idx, path=p, fmeta=fm: (_select_photo(fno, path), self._show_photo_context_menu(e, rec, fno, path, fmeta)))
-            # 仅在外层容器绑定悬停描边，避免鼠标在图片和白边之间移动时反复闪烁
-            outer.bind("<Enter>", lambda _e, cf=outer, fno=idx: cf.config(highlightbackground="#83A7BD") if self.selected_frame_no != fno else None)
-            outer.bind("<Leave>", lambda _e, cf=outer, fno=idx: cf.config(highlightbackground="#E2E5EA") if self.selected_frame_no != fno else None)
+            _bind_card_hover(outer, idx, (outer, inner_matte, img_lbl))
 
-        last_cols = [0]
+        cur_canvas_w = [0]
+        last_layout_sig = [(-1, -1, -1, True)]
 
-        def _reflow_grid(canvas_w: int):
-            if not grid_host.winfo_exists():
+        def _compute_grid_metrics(canvas_w: int) -> tuple[int, int, int]:
+            """根据当前可视宽度 + 0..100 缩放值计算 (cols, thumb_w, thumb_h)，铺满整屏不留大片空隙。"""
+            zoom = max(0, min(100, int(self._thumb_size_var.get())))
+            t = (zoom / 100.0) ** 1.30
+            usable = max(180, canvas_w - 28)
+            gutter = 20  # 卡片外框+内白边+左右间距
+
+            if is_split:
+                # 分栏模式：拉到最大时单张铺满整个分栏宽度，竖排成胶片条！
+                max_w = max(180, usable - gutter)
+                min_w = 88
+                if zoom >= 92:
+                    cols = 1
+                    tw = max_w
+                else:
+                    raw_w = int(min_w + t * max(40, max_w - min_w))
+                    cols = max(1, usable // (raw_w + gutter))
+                    tw = max(min_w, min(max_w, usable // cols - gutter))
+                th = int(tw * 0.76)
+                return cols, tw, th
+
+            # 大图平铺模式：自适应铺满整个屏幕宽度，最大可拉到接近半屏/全屏大图
+            max_w = min(640, max(280, usable - gutter))
+            min_w = 96
+            raw_w = int(min_w + t * max(80, max_w - min_w))
+            cols = max(1, usable // (raw_w + gutter))
+            # 当照片数不少于列数时，把每张图微调撑满整行宽度，绝不留 1/3 尴尬右侧空白
+            if len(card_entries) >= cols:
+                tw = max(min_w, min(max_w, usable // cols - gutter))
+            else:
+                tw = max(min_w, min(max_w, raw_w))
+            th = int(tw * 0.78)
+            return cols, tw, th
+
+        def _apply_layout(fast: bool = False):
+            if not grid_host.winfo_exists() or not scroll_cv.winfo_exists():
                 return
-            usable = max(cell_step, canvas_w - 32)
-            cols = max(1, usable // cell_step)
-            if cols == last_cols[0]:
+            cw = cur_canvas_w[0]
+            if cw < 120:
+                cw = scroll_cv.winfo_width()
+            if cw < 120:
+                cw = 460 if is_split else max(920, self.winfo_width() - 250)
+            cols, tw, th = _compute_grid_metrics(cw)
+            sig = (cols, tw, th, fast)
+            if sig == last_layout_sig[0]:
                 return
-            last_cols[0] = cols
-            # 官方 Picasa 3 constants.ui: thumbGutterX=12 (padx=6), thumbGutterY=22 (pady=11)
-            for pos, (_fno, card) in enumerate(card_list):
-                card.grid(row=pos // cols, column=pos % cols, padx=6, pady=11, sticky="n")
+            last_layout_sig[0] = sig
+
+            new_refs: list[ImageTk.PhotoImage] = []
+            for pos, (_fno, p, outer, inner_matte, img_lbl) in enumerate(card_entries):
+                inner_matte.config(width=tw, height=th)
+                try:
+                    tk_im = self._get_cached_thumb(p, tw, th, fast=fast)
+                    new_refs.append(tk_im)
+                    img_lbl.config(image=tk_im, text="")
+                except Exception:
+                    img_lbl.config(image="", text="无法预览", bg="#F4F5F7", fg="#8A929E")
+                outer.grid(row=pos // cols, column=pos % cols, padx=6, pady=9, sticky="n")
+            self._thumb_refs = new_refs
             scroll_cv.configure(scrollregion=scroll_cv.bbox("all"))
 
+        self._active_grid_resize_cb = _apply_layout
+
         def _on_cv_configure(e):
+            if e.width < 120:
+                return
+            cur_canvas_w[0] = e.width
             scroll_cv.itemconfig(grid_win_id, width=e.width)
             if self._grid_reflow_job is not None:
                 try:
                     self.after_cancel(self._grid_reflow_job)
                 except Exception:
                     pass
-            self._grid_reflow_job = self.after(40, lambda w=e.width: _reflow_grid(w))
+            self._grid_reflow_job = self.after(35, lambda: _apply_layout(False))
 
         scroll_cv.bind("<Configure>", _on_cv_configure)
         scroll_cv.update_idletasks()
-        init_w = scroll_cv.winfo_width()
-        if init_w < 100:
-            init_w = 460 if right_preview_host is not None else max(900, self.winfo_width() - 250)
-        _reflow_grid(init_w)
+        cur_canvas_w[0] = scroll_cv.winfo_width()
+        _apply_layout(False)
 
         valid_ids = [idx for idx, _ in display_items]
         init_fno = self.selected_frame_no if (self.selected_frame_no in valid_ids) else valid_ids[0]

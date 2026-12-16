@@ -474,11 +474,12 @@ class PicasaZoomSlider(tk.Canvas):
         self,
         parent: tk.Misc,
         variable: tk.IntVar,
-        min_val: int = 90,
-        max_val: int = 220,
+        min_val: int = 0,
+        max_val: int = 100,
         width: int = 148,
         height: int = 26,
         command: Callable[[int], None] | None = None,
+        on_release: Callable[[int], None] | None = None,
         parent_bg: str = "#ECEEEF",
     ):
         super().__init__(parent, width=width, height=height, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
@@ -488,6 +489,7 @@ class PicasaZoomSlider(tk.Canvas):
         self._w_px = width
         self._h_px = height
         self._cmd = command
+        self._on_release_cb = on_release
         self._hover = False
         self._pad = 10
         self._bg_hex = parent_bg
@@ -502,6 +504,7 @@ class PicasaZoomSlider(tk.Canvas):
         self.bind("<Leave>", lambda _e: self._set_hover(False))
         self.bind("<Button-1>", self._on_drag)
         self.bind("<B1-Motion>", self._on_drag)
+        self.bind("<ButtonRelease-1>", self._on_release)
 
     def _build_assets(self):
         s = 2
@@ -587,6 +590,10 @@ class PicasaZoomSlider(tk.Canvas):
                 self.coords(self._thumb_id, self._thumb_x(), self._h_px // 2)
             if self._cmd:
                 self._cmd(val)
+
+    def _on_release(self, _event):
+        if self._on_release_cb:
+            self._on_release_cb(int(self._var.get()))
 
 
 class PicasaScrollbar(tk.Canvas):
