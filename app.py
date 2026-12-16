@@ -143,8 +143,12 @@ class RollEaseDesktopApp(tk.Tk):
         self.selected_roll_id: str | None = None
         self.selected_frame_no: int | None = None
         self.selected_photo_path: Path | None = None
+        self.view_mode: str = "split"  # "split"（左缩略图+右大预览）| "grid"（全宽大图平铺）| "full"（内嵌全屏看图）
+        self._last_non_full_mode: str = "split"
         self._thumb_refs: list[ImageTk.PhotoImage] = []
         self._tray_thumb_ref: ImageTk.PhotoImage | None = None
+        self._right_preview_ref: ImageTk.PhotoImage | None = None
+        self._full_preview_ref: ImageTk.PhotoImage | None = None
         self._ui_refs: list[ImageTk.PhotoImage] = []
         self._blue_bar_ref: ImageTk.PhotoImage | None = None
         self._zoom_refresh_job: str | None = None
@@ -161,6 +165,9 @@ class RollEaseDesktopApp(tk.Tk):
         )
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Left>", lambda _e: self._step_selected_photo(-1))
+        self.bind("<Right>", lambda _e: self._step_selected_photo(1))
+        self.bind("<Escape>", lambda _e: self._exit_fullscreen_mode())
         self._apply_theme_root()
         self._build_menu()
         self._build_layout()
@@ -640,8 +647,45 @@ class RollEaseDesktopApp(tk.Tk):
             return
         self._open_gps_in_map(float(fm["latitude"]), float(fm["longitude"]))
 
+    def _set_view_mode(self, mode: str):
+        if mode not in ("split", "grid", "full"):
+            return
+        if mode != "full":
+            self._last_non_full_mode = mode
+        self.view_mode = mode
+        if self.current_tab == "albums":
+            self._render_picasa_album_wall()
+
+    def _exit_fullscreen_mode(self):
+        if self.current_tab == "albums" and self.view_mode == "full":
+            self._set_view_mode(self._last_non_full_mode)
+
+    def _step_selected_photo(self, delta: int):
+        if self.current_tab != "albums":
+            return
+        # 避免在输入框打字时触发左右翻页
+        if isinstance(self.focus_get(), tk.Entry):
+            return
+        rec = self._current_record()
+        if not rec:
+            return
+        album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
+        photos = list_roll_photos(album_dir) if album_dir else []
+        if not photos:
+            return
+        cur = self.selected_frame_no or 1
+        nxt = max(1, min(len(photos), cur + delta))
+        if nxt != cur:
+            self.selected_frame_no = nxt
+            self.selected_photo_path = photos[nxt - 1]
+            if self.view_mode == "full":
+                self._render_picasa_album_wall()
+            elif hasattr(self, "_active_select_cb") and self._active_select_cb:
+                self._active_select_cb(nxt, photos[nxt - 1])
+
     def _render_picasa_album_wall(self):
         s = self.skin
+        self._active_select_cb = None
         for w in self.stage_host.winfo_children():
             w.destroy()
         self._thumb_refs.clear()
@@ -680,13 +724,21 @@ class RollEaseDesktopApp(tk.Tk):
         album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
         photos = list_roll_photos(album_dir) if album_dir else []
 
-        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=22, pady=14)
+        # 模式 3：内嵌全屏看图模式（无弹出窗口！）
+        if self.view_mode == "full" and photos:
+            fno = self.selected_frame_no if (self.selected_frame_no and self.selected_frame_no <= len(photos)) else 1
+            self.selected_frame_no = fno
+            self.selected_photo_path = photos[fno - 1]
+            self._render_inline_fullscreen_viewer(rec, photos, fno, frame_map, exif_by_frame)
+            return
+
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=22, pady=12)
         hdr.pack(fill="x")
 
         top_row = tk.Frame(hdr, bg=s.bg)
         top_row.pack(fill="x")
 
-        big_folder = self.assets.get_picasa_icon("roll_folder", 42)
+        big_folder = self.assets.get_picasa_icon("roll_folder", 44)
         if big_folder:
             tk.Label(top_row, image=big_folder, bg=s.bg).pack(side="left", padx=(0, 12))
 
@@ -694,24 +746,23 @@ class RollEaseDesktopApp(tk.Tk):
         title_col.pack(side="left", fill="x", expand=True)
         tk.Label(title_col, text=rec["filmName"], font=("Georgia", 15, "bold"), bg=s.bg, fg=s.text).pack(anchor="w")
         sub_txt = f"{fmt_date(rec.get('loadedDateMillis'))}  ·  {rec['camera']}  ·  {len(photos) if photos else rec.get('shotCount', 0)} 张  ·  📍 GPS {gps_count} 帧"
-        tk.Label(title_col, text=sub_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="w", pady=(1, 0))
+        tk.Label(title_col, text=sub_txt, font=("Microsoft YaHei UI", 9), bg=s.bg, fg=s.muted).pack(anchor="w", pady=(1, 0))
 
-        # 右上角 Picasa 圆润「局域网同步开关」
-        sync_pill = tk.Frame(top_row, bg=s.bg)
-        sync_pill.pack(side="right", anchor="ne")
-        tk.Label(sync_pill, text="局域网无线同步", font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="e")
+        # 右上角：3 种看图模式一键切换（分栏预览 / 大图平铺 / 全屏看图）
+        mode_box = tk.Frame(top_row, bg=s.bg)
+        mode_box.pack(side="right", anchor="ne")
+        tk.Label(mode_box, text="看图模式", font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="e")
+        mode_row = tk.Frame(mode_box, bg=s.bg)
+        mode_row.pack(anchor="e", pady=(3, 0))
+        PicasaPillButton(mode_row, text="分栏预览", active=(self.view_mode == "split"), command=lambda: self._set_view_mode("split"), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=2)
+        PicasaPillButton(mode_row, text="大图平铺", active=(self.view_mode == "grid"), command=lambda: self._set_view_mode("grid"), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=2)
         PicasaPillButton(
-            sync_pill,
-            text=("已开启 · 扫码" if self.lan_server.is_running else "未开启"),
-            variant="green" if self.lan_server.is_running else "silver",
-            command=lambda: self._switch_tab("sync"),
-            height=24,
-            radius=11,
-            parent_bg=s.bg,
-        ).pack(anchor="e", pady=(3, 0))
+            mode_row, text="全屏看图", active=(self.view_mode == "full"),
+            command=lambda: self._set_view_mode("full") if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
+            height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg,
+        ).pack(side="left", padx=2)
 
         bucket = classify_roll_bucket(rec)
-        # 标题正下方：按当前分类（胶卷相册 / 未同步相册 / 未同步信息）呈现最顺手的操作按钮
         btn_strip = tk.Frame(hdr, bg=s.bg)
         btn_strip.pack(fill="x", pady=(10, 0))
         if bucket == "unsynced_album":
@@ -719,12 +770,7 @@ class RollEaseDesktopApp(tk.Tk):
         elif bucket == "unsynced_info":
             PicasaPillButton(btn_strip, text="匹配本地相册 → 归入胶卷相册", icon=self.assets.get_picasa_icon("roll_folder", 16), variant="green", command=lambda: self._match_local_album_dialog(rec), height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=(0, 6))
         else:
-            PicasaPillButton(
-                btn_strip, text="▶ 灯箱看图",
-                command=lambda: self._open_photo_viewer(photos[0], 1, rec, frame_map, exif_by_frame.get(1)) if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
-                height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg,
-            ).pack(side="left", padx=(0, 4))
-            PicasaPillButton(btn_strip, text="手动写入 EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 16), variant="green", command=lambda: self._run_write_exif(rec, frame_exif), height=28, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=3)
+            PicasaPillButton(btn_strip, text="手动写入 EXIF+GPS", icon=self.assets.get_picasa_icon("exif", 16), variant="green", command=lambda: self._run_write_exif(rec, frame_exif), height=28, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=(0, 4))
 
         PicasaPillButton(btn_strip, text="编辑卷信息", command=lambda: self._edit_roll_meta_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
         PicasaPillButton(btn_strip, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 16), command=lambda: self._batch_set_gps_dialog(rec), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=3)
@@ -732,8 +778,8 @@ class RollEaseDesktopApp(tk.Tk):
         if album_dir:
             PicasaPillButton(btn_strip, text="打开目录", command=lambda d=album_dir: os.startfile(str(d)), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="right")
 
-        desc_txt = "  |  ".join(roll_notes) if roll_notes else (f"目录：{album_dir}" if album_dir else "尚未关联冲扫成片目录 — 点击上方「关联目录」")
-        tk.Label(hdr, text=desc_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted, anchor="w").pack(fill="x", pady=(8, 0))
+        desc_txt = "  |  ".join(roll_notes) if roll_notes else (f"目录：{album_dir}" if album_dir else "尚未关联冲扫成片目录")
+        tk.Label(hdr, text=desc_txt, font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted, anchor="w").pack(fill="x", pady=(6, 0))
         tk.Frame(self.stage_host, bg="#D8DADF", height=1).pack(fill="x", padx=20)
 
         if not album_dir or not photos:
@@ -742,7 +788,7 @@ class RollEaseDesktopApp(tk.Tk):
             empty.pack(expand=True)
             tk.Label(
                 empty,
-                text="这一卷还没有关联本地冲扫成片文件夹\n\n点击上方「关联目录」后，即可在此以经典 Picasa 网格浏览成片、\n查看每张照片的 GPS 与拍摄笔记，并一键无损写入 JPG EXIF。",
+                text="这一卷还没有关联本地冲扫成片文件夹\n\n点击上方「匹配本地相册 → 归入胶卷相册」即可按文件名顺序自动匹配逐帧快门、镜头、笔记与 GPS。",
                 font=("Microsoft YaHei UI", 10),
                 bg=s.bg,
                 fg=s.muted,
@@ -750,14 +796,52 @@ class RollEaseDesktopApp(tk.Tk):
             ).pack(pady=14)
             return
 
-        thumb_w = max(116, min(224, int(self._thumb_size_var.get())))
-        thumb_h = int(thumb_w * 0.72)
-        stage_w = max(760, self.stage_host.winfo_width() - 48)
-        cols = max(3, min(6, stage_w // (thumb_w + 22)))
+        self.stage_host.update_idletasks()
+        avail_w = max(920, self.stage_host.winfo_width() - 36)
 
-        scroll_cv = tk.Canvas(self.stage_host, bg=s.bg, highlightthickness=0)
-        vsb = PicasaScrollbar(self.stage_host, command=scroll_cv.yview, width=12, parent_bg=s.bg)
-        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=18, pady=12)
+        if self.view_mode == "split":
+            # 模式 1：分栏预览（左缩略图列表 + 右侧大预览与拍摄参数卡片，充分利用宽屏！）
+            split_pane = tk.PanedWindow(self.stage_host, orient="horizontal", bg=s.border, sashwidth=5, relief="flat")
+            split_pane.pack(fill="both", expand=True, padx=12, pady=(6, 6))
+
+            left_grid_wrap = tk.Frame(split_pane, bg=s.bg, width=int(avail_w * 0.44))
+            split_pane.add(left_grid_wrap, minsize=360)
+
+            right_preview_wrap = tk.Frame(split_pane, bg=s.surface, highlightbackground=s.border, highlightthickness=1)
+            split_pane.add(right_preview_wrap, minsize=420)
+
+            thumb_w = max(112, min(176, int(self._thumb_size_var.get()) - 18))
+            cols = max(2, min(4, int(avail_w * 0.43) // (thumb_w + 22)))
+            self._build_photo_grid_into(
+                left_grid_wrap, rec, photos, exif_by_frame, frame_map, thumb_w, cols,
+                right_preview_host=right_preview_wrap,
+            )
+        else:
+            # 模式 2：全宽大图平铺（不锁列数，自动铺满整块 2K/4K 屏幕！）
+            thumb_w = max(124, min(260, int(self._thumb_size_var.get()) + 24))
+            cols = max(3, avail_w // (thumb_w + 24))
+            self._build_photo_grid_into(
+                self.stage_host, rec, photos, exif_by_frame, frame_map, thumb_w, cols,
+                right_preview_host=None,
+            )
+
+    def _build_photo_grid_into(
+        self,
+        parent: tk.Misc,
+        rec: dict,
+        photos: list[Path],
+        exif_by_frame: dict[int, dict],
+        frame_map: dict[int, list[str]],
+        thumb_w: int,
+        cols: int,
+        right_preview_host: tk.Frame | None = None,
+    ):
+        s = self.skin
+        thumb_h = int(thumb_w * 0.72)
+
+        scroll_cv = tk.Canvas(parent, bg=s.bg, highlightthickness=0)
+        vsb = PicasaScrollbar(parent, command=scroll_cv.yview, width=12, parent_bg=s.bg)
+        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=10, pady=8)
         grid_host.bind("<Configure>", lambda _e: scroll_cv.configure(scrollregion=scroll_cv.bbox("all")))
         scroll_cv.create_window((0, 0), window=grid_host, anchor="nw")
         scroll_cv.configure(yscrollcommand=vsb.set)
@@ -772,13 +856,19 @@ class RollEaseDesktopApp(tk.Tk):
             self.selected_photo_path = path
             for k, cf in cell_frames.items():
                 cf.config(highlightbackground="#4A89DC" if k == fno else "#C8CCD2", highlightthickness=2 if k == fno else 1)
-            self._update_blue_bar_and_tray(rec, fno, path, exif_by_frame.get(fno), frame_map.get(fno, []))
+            fm = exif_by_frame.get(fno)
+            notes = frame_map.get(fno, [])
+            self._update_blue_bar_and_tray(rec, fno, path, fm, notes)
+            if right_preview_host is not None and right_preview_host.winfo_exists():
+                self._render_right_preview_panel(right_preview_host, rec, photos, fno, path, fm, notes)
+
+        self._active_select_cb = _select_photo
 
         for idx, p in enumerate(photos, start=1):
             r_i = (idx - 1) // cols
             c_i = (idx - 1) % cols
             card = tk.Frame(grid_host, bg="#FFFFFF", highlightbackground="#C8CCD2", highlightthickness=1, padx=3, pady=3, cursor="hand2")
-            card.grid(row=r_i, column=c_i, padx=8, pady=8, sticky="n")
+            card.grid(row=r_i, column=c_i, padx=6, pady=6, sticky="n")
             cell_frames[idx] = card
 
             try:
@@ -788,75 +878,159 @@ class RollEaseDesktopApp(tk.Tk):
                 self._thumb_refs.append(tk_im)
                 img_lbl = tk.Label(card, image=tk_im, bg="#1C2026", width=thumb_w, height=thumb_h)
             except Exception:
-                img_lbl = tk.Label(card, text="无法预览", bg="#1C2026", fg="#9AA2AF", width=18, height=7)
+                img_lbl = tk.Label(card, text="无法预览", bg="#1C2026", fg="#9AA2AF", width=16, height=6)
             img_lbl.pack()
 
             fm = exif_by_frame.get(idx)
             gps_tag = " 📍" if (fm and fm.get("latitude") is not None) else ""
-            cap = tk.Label(card, text=f"#{idx:02d}{gps_tag} {p.name[:13]}", font=("Consolas", 8), bg="#FFFFFF", fg=s.muted)
+            cap = tk.Label(card, text=f"#{idx:02d}{gps_tag} {p.name[:12]}", font=("Consolas", 8), bg="#FFFFFF", fg=s.muted)
             cap.pack(anchor="w", pady=(2, 0))
 
             for w in (card, img_lbl, cap):
                 w.bind("<Button-1>", lambda _e, fno=idx, path=p: _select_photo(fno, path))
-                w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: self._open_photo_viewer(path, fno, rec, frame_map, exif_by_frame.get(fno)))
+                w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: (_select_photo(fno, path), self._set_view_mode("full")))
 
         init_fno = self.selected_frame_no if (self.selected_frame_no and self.selected_frame_no <= len(photos)) else 1
         _select_photo(init_fno, photos[init_fno - 1])
 
-    # =========================================================================
-    # 灯箱大图 / GPS 坐标台 / 库存 / 相机 / 局域网扫码同步
-    # =========================================================================
-    def _open_photo_viewer(self, path: Path, frame_no: int, rec: dict, frame_map: dict[int, list[str]], fmeta: dict | None):
-        win = tk.Toplevel(self)
-        win.title(f"#{frame_no:02d} {path.name} — {rec['filmName']} · {rec['camera']}")
-        win.geometry("980x760")
-        win.configure(bg="#181B20")
-        apply_windows_glass(win, dark_mode=True)
+    def _render_right_preview_panel(
+        self,
+        host: tk.Frame,
+        rec: dict,
+        photos: list[Path],
+        frame_no: int,
+        path: Path,
+        fmeta: dict | None,
+        notes: list[str],
+    ):
+        """分栏模式右侧实时大预览窗 + 拍摄参数/笔记/GPS 信息卡片（零弹窗）。"""
+        s = self.skin
+        for w in host.winfo_children():
+            w.destroy()
 
-        im = Image.open(path)
-        im.thumbnail((920, 610), Image.LANCZOS)
-        tk_im = ImageTk.PhotoImage(im)
-        lbl = tk.Label(win, image=tk_im, bg="#181B20")
-        lbl.image = tk_im
-        lbl.pack(expand=True, pady=12)
+        # 顶栏：帧号 + 上一张/下一张 + 切入全屏看图
+        bar = tk.Frame(host, bg=s.chrome_bg, padx=12, pady=6)
+        bar.pack(fill="x")
+        tk.Label(bar, text=f"#{frame_no:02d} / {len(photos)}  ·  {path.name}", font=("Microsoft YaHei UI", 9, "bold"), bg=s.chrome_bg, fg=s.text).pack(side="left")
+        PicasaPillButton(bar, text="全屏看图", variant="blue", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._set_view_mode("full")).pack(side="right", padx=2)
+        PicasaPillButton(bar, text="下一张 ›", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._step_selected_photo(1)).pack(side="right", padx=2)
+        PicasaPillButton(bar, text="‹ 上一张", height=26, radius=6, font=("Microsoft YaHei UI", 8), parent_bg=s.chrome_bg, command=lambda: self._step_selected_photo(-1)).pack(side="right", padx=2)
 
-        notes = frame_map.get(frame_no, [])
+        # 中间大图区（点击图片可进入全屏看图）
+        img_wrap = tk.Frame(host, bg="#1C2026")
+        img_wrap.pack(fill="both", expand=True, padx=10, pady=8)
+        host.update_idletasks()
+        pw = max(480, host.winfo_width() - 40)
+        ph = max(320, host.winfo_height() - 210)
+        try:
+            im = Image.open(path)
+            res_str = f"{im.width}×{im.height}"
+            im.thumbnail((pw, ph), Image.LANCZOS)
+            self._right_preview_ref = ImageTk.PhotoImage(im)
+            lbl = tk.Label(img_wrap, image=self._right_preview_ref, bg="#1C2026", cursor="hand2")
+            lbl.pack(expand=True)
+            lbl.bind("<Double-Button-1>", lambda _e: self._set_view_mode("full"))
+        except Exception:
+            res_str = ""
+            tk.Label(img_wrap, text="无法加载预览图", bg="#1C2026", fg="#9AA2AF").pack(expand=True)
+
+        # 底部拍摄参数信息面板（按文件名顺序只读预览，不自动改写 EXIF）
         specs = extract_frame_shooting_specs(notes, fmeta)
-        has_gps = bool(specs["gps"])
-        spec_parts = [
-            f"第 #{frame_no:02d} 张（按文件名顺序匹配）",
+        info = tk.Frame(host, bg=s.surface, padx=14, pady=10)
+        info.pack(fill="x")
+        spec_items = [
             f"🎞 {rec['filmName']}",
             f"📷 {rec['camera']}",
         ]
         if specs["lens"]:
-            spec_parts.append(f"镜头 {specs['lens']}")
+            spec_items.append(f"镜头 {specs['lens']}")
         if specs["aperture"]:
-            spec_parts.append(f"光圈 {specs['aperture']}")
+            spec_items.append(f"光圈 {specs['aperture']}")
         if specs["shutter"]:
-            spec_parts.append(f"快门 {specs['shutter']}")
+            spec_items.append(f"快门 {specs['shutter']}")
         if specs["iso"]:
-            spec_parts.append(specs["iso"])
-        footer_lines = ["  ·  ".join(spec_parts)]
-        line2 = []
-        if has_gps:
-            line2.append(f"📍 GPS：{specs['gps']}")
-        if specs["note"]:
-            line2.append(f"📝 笔记：{specs['note']}")
-        line2.append("（仅预览展示，点击主界面「手动写入 EXIF+GPS」后才写入照片文件）")
-        footer_lines.append("    |    ".join(line2))
-        tk.Label(win, text="\n".join(footer_lines), font=("Microsoft YaHei UI", 10), bg="#181B20", fg="#F2F4F8", pady=8, wraplength=920).pack()
+            spec_items.append(specs["iso"])
+        if res_str:
+            spec_items.append(res_str)
+        tk.Label(info, text="   ·   ".join(spec_items), font=("Microsoft YaHei UI", 9, "bold"), bg=s.surface, fg=s.text, anchor="w").pack(fill="x")
 
-        act_bar = tk.Frame(win, bg="#181B20", pady=6)
-        act_bar.pack()
+        gps_str = f"📍 GPS：{specs['gps']}" if specs["gps"] else "📍 暂无 GPS 坐标"
+        note_str = f"   |   📝 笔记：{specs['note']}" if specs["note"] else ""
+        tk.Label(info, text=f"{gps_str}{note_str}", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted, anchor="w", wraplength=max(420, pw)).pack(fill="x", pady=(4, 6))
+
+        act = tk.Frame(info, bg=s.surface)
+        act.pack(fill="x")
         PicasaPillButton(
-            act_bar, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 14), variant="blue", height=28, radius=7, parent_bg="#181B20",
-            command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta, on_saved=win.destroy),
-        ).pack(side="left", padx=6)
-        if has_gps:
+            act, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 15), height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
+            command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta),
+        ).pack(side="left")
+        if specs["gps"] and fmeta:
             PicasaPillButton(
-                act_bar, text="在地图中查看", variant="green", height=28, radius=7, parent_bg="#181B20",
+                act, text="在地图中查看", variant="blue", height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
                 command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])),
             ).pack(side="left", padx=6)
+        tk.Label(act, text="仅预览匹配 · 点击「手动写入 EXIF+GPS」才写入原图", font=("Microsoft YaHei UI", 8), bg=s.surface, fg="#88909A").pack(side="right")
+
+    def _render_inline_fullscreen_viewer(
+        self,
+        rec: dict,
+        photos: list[Path],
+        frame_no: int,
+        frame_map: dict[int, list[str]],
+        exif_by_frame: dict[int, dict],
+    ):
+        """模式 3：内嵌全屏暗房看图模式（直接占满主内容区，零弹出窗口，支持 ←/→ 翻页与 Esc 返回）。"""
+        path = photos[frame_no - 1]
+        fmeta = exif_by_frame.get(frame_no)
+        notes = frame_map.get(frame_no, [])
+        self._update_blue_bar_and_tray(rec, frame_no, path, fmeta, notes)
+
+        dark = tk.Frame(self.stage_host, bg="#15181D")
+        dark.pack(fill="both", expand=True)
+
+        # 顶部极简暗房控制条
+        top = tk.Frame(dark, bg="#20242B", padx=14, pady=8)
+        top.pack(fill="x")
+        PicasaPillButton(top, text="← 返回相册 (Esc)", height=28, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg="#20242B", command=self._exit_fullscreen_mode).pack(side="left")
+        tk.Label(top, text=f"  #{frame_no:02d} / {len(photos)}   ·   {path.name}   ({rec['filmName']} · {rec['camera']})", font=("Microsoft YaHei UI", 10, "bold"), bg="#20242B", fg="#F0F3F8").pack(side="left", padx=10)
+
+        PicasaPillButton(top, text="下一张 ›", height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg="#20242B", command=lambda: self._step_selected_photo(1)).pack(side="right", padx=3)
+        PicasaPillButton(top, text="‹ 上一张", height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg="#20242B", command=lambda: self._step_selected_photo(-1)).pack(side="right", padx=3)
+        PicasaPillButton(top, text="分栏预览", height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg="#20242B", command=lambda: self._set_view_mode("split")).pack(side="right", padx=6)
+        PicasaPillButton(top, text="大图平铺", height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg="#20242B", command=lambda: self._set_view_mode("grid")).pack(side="right", padx=2)
+
+        # 全屏大图画布
+        img_box = tk.Frame(dark, bg="#15181D")
+        img_box.pack(fill="both", expand=True, padx=16, pady=10)
+        self.stage_host.update_idletasks()
+        fw = max(840, self.stage_host.winfo_width() - 60)
+        fh = max(480, self.stage_host.winfo_height() - 150)
+        try:
+            im = Image.open(path)
+            im.thumbnail((fw, fh), Image.LANCZOS)
+            self._full_preview_ref = ImageTk.PhotoImage(im)
+            lbl = tk.Label(img_box, image=self._full_preview_ref, bg="#15181D")
+            lbl.pack(expand=True)
+        except Exception:
+            tk.Label(img_box, text="无法加载照片", bg="#15181D", fg="#9AA2AF").pack(expand=True)
+
+        # 底部拍摄参数 + GPS 暗房信息条
+        specs = extract_frame_shooting_specs(notes, fmeta)
+        spec_parts = [f"第 #{frame_no:02d} 张（按文件名顺序匹配）", f"🎞 {rec['filmName']}", f"📷 {rec['camera']}"]
+        for k, pre in [("lens", "镜头 "), ("aperture", "光圈 "), ("shutter", "快门 "), ("iso", "")]:
+            if specs[k]:
+                spec_parts.append(f"{pre}{specs[k]}")
+        if specs["gps"]:
+            spec_parts.append(f"📍 {specs['gps']}")
+        if specs["note"]:
+            spec_parts.append(f"📝 {specs['note']}")
+
+        foot = tk.Frame(dark, bg="#20242B", padx=16, pady=8)
+        foot.pack(fill="x")
+        tk.Label(foot, text="   ·   ".join(spec_parts), font=("Microsoft YaHei UI", 9), bg="#20242B", fg="#E6EBF2", anchor="w").pack(side="left", fill="x", expand=True)
+        PicasaPillButton(foot, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 15), height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg="#20242B", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta)).pack(side="right", padx=4)
+        if specs["gps"] and fmeta:
+            PicasaPillButton(foot, text="看地图", variant="blue", height=28, radius=7, font=("Microsoft YaHei UI", 8), parent_bg="#20242B", command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"]))).pack(side="right", padx=4)
 
     def _import_local_photo_folder(self):
         chosen = filedialog.askdirectory(title="选择存放冲洗好胶片照片的文件夹（支持单卷或整个成片总目录）")

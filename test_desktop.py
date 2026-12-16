@@ -189,7 +189,7 @@ def test_lan_sync_server_concurrency_and_pin_lockout():
 
 def test_desktop_skins():
     from sync_store import APP_VERSION, classify_roll_bucket, extract_frame_shooting_specs
-    assert APP_VERSION == "V0.1.2"
+    assert APP_VERSION == "V0.1.3"
     assert len(DESKTOP_SKINS) == 1
     assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
     assert classify_roll_bucket({"syncId": "local-abc", "albumRelPath": "E:/a"}) == "unsynced_album"
