@@ -22,7 +22,7 @@ from typing import Any
 import piexif
 import requests
 
-APP_VERSION = "V0.1.4"
+APP_VERSION = "V0.1.5"
 SYNC_FORMAT_VERSION = 4
 
 BASE_DIR = Path(__file__).resolve().parent

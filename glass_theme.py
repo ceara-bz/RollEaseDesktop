@@ -216,30 +216,214 @@ class PicasaPillButton(tk.Canvas):
 
 
 class PicasaSectionHeader(tk.Canvas):
-    """Picasa 3 左侧树状目录的标志性圆润金属银分组标题条（圆角 6px、立体高光渐变）。"""
+    """
+    1:1 复刻 Google Picasa 3 左侧全宽相连折叠标题栏：
+    - 100% 贴边全宽相连（无左右悬空留白），顶部 1px 纯白高光 + 底部 1px 深灰细线
+    - 柔和银灰立体渐变（#F5F6F8 → #DFDFE3）
+    - 左侧标志性 16px 立体白银圆纽 + 翡翠绿三角箭头（展开 ▾ / 折叠 ▸），点击支持折叠/展开！
+    """
 
     def __init__(
         self,
         parent: tk.Misc,
         text: str,
-        width: int = 204,
-        height: int = 25,
-        parent_bg: str = "#F5F5F5",
+        collapsed: bool = False,
+        on_toggle: Callable[[], None] | None = None,
+        width: int = 258,
+        height: int = 28,
     ):
-        super().__init__(parent, width=width, height=height, bg=parent_bg, highlightthickness=0, bd=0)
-        self._bg_im = _render_rounded_pill(
-            width,
-            height,
-            radius=6,
-            top_rgb=(246, 247, 249),
-            bot_rgb=(212, 215, 221),
-            border_rgb=(180, 185, 194),
-            inner_rgb=(255, 255, 255),
-            bg_hex=parent_bg,
-        )
+        super().__init__(parent, width=width, height=height, bg="#E6E7EA", highlightthickness=0, bd=0, cursor="hand2")
+        self._text = text
+        self._collapsed = collapsed
+        self._on_toggle = on_toggle
+        self._w_px = width
+        self._h_px = height
+        self._hover = False
+        self._bg_im: ImageTk.PhotoImage | None = None
+
+        self._redraw()
+        self.bind("<Configure>", self._on_resize)
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+        self.bind("<Button-1>", lambda _e: self._on_toggle() if self._on_toggle else None)
+
+    def _on_resize(self, event):
+        if event.width > 40 and event.width != self._w_px:
+            self._w_px = event.width
+            self._redraw()
+
+    def _set_hover(self, state: bool):
+        self._hover = state
+        self._redraw()
+
+    def _redraw(self):
+        self.delete("all")
+        w, h = max(80, self._w_px), self._h_px
+        top_c = (248, 250, 252) if self._hover else (244, 245, 247)
+        bot_c = (228, 232, 238) if self._hover else (221, 222, 226)
+        im = Image.new("RGB", (w, h), top_c)
+        d = ImageDraw.Draw(im)
+        for y in range(h):
+            col = _lerp(top_c, bot_c, y / max(1, h - 1))
+            d.line([(0, y), (w, y)], fill=col)
+        # 顶缘 1px 暗线 + 次行 1px 纯白内高光 + 底缘 1px 银灰锚线（相邻栏无缝拼接）
+        d.line([(0, 0), (w, 0)], fill=(182, 186, 194))
+        d.line([(0, 1), (w, 1)], fill=(255, 255, 255))
+        d.line([(0, h - 1), (w, h - 1)], fill=(168, 172, 180))
+        self._bg_im = ImageTk.PhotoImage(im)
         self.create_image(0, 0, anchor="nw", image=self._bg_im)
-        self.create_text(10, height // 2 + 1, anchor="w", text=text, font=("Microsoft YaHei UI", 9, "bold"), fill="#FFFFFF")
-        self.create_text(10, height // 2, anchor="w", text=text, font=("Microsoft YaHei UI", 9, "bold"), fill="#333840")
+
+        # Picasa 3 标志性左侧 16px 立体白银圆纽 + 翡翠绿三角
+        cx, cy = 15, h // 2
+        r = 7
+        self.create_oval(cx - r, cy - r + 1, cx + r, cy + r + 1, fill="#FFFFFF", outline="")
+        self.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#F5F6F8", outline="#A6ABB4", width=1)
+        if self._collapsed:
+            self.create_polygon(cx - 2, cy - 4, cx + 4, cy, cx - 2, cy + 4, fill="#458B3B", outline="")
+        else:
+            self.create_polygon(cx - 4, cy - 2, cx + 4, cy - 2, cx, cy + 4, fill="#458B3B", outline="")
+
+        self.create_text(29, cy + 1, anchor="w", text=self._text, font=("Microsoft YaHei UI", 9, "bold"), fill="#FFFFFF")
+        self.create_text(29, cy, anchor="w", text=self._text, font=("Microsoft YaHei UI", 9, "bold"), fill="#30353C")
+
+
+class PicasaSegmentedBar(tk.Canvas):
+    """
+    1:1 复刻 Picasa 3 顶部相连分段按钮组（外侧圆角 6px，内部共享 1px 细分割线，选中态沉孔淡天蓝）。
+    items: list of (key, label, icon_or_None, is_active, callback)
+    """
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        items: list[tuple[str, str, ImageTk.PhotoImage | None, bool, Callable[[], None]]],
+        height: int = 32,
+        radius: int = 6,
+        font: tuple = ("Microsoft YaHei UI", 9),
+        parent_bg: str = "#ECEDF0",
+    ):
+        f_family = font[0] if len(font) > 0 else "Microsoft YaHei UI"
+        f_size = font[1] if len(font) > 1 else 9
+        f_obj = tkfont.Font(family=f_family, size=f_size, weight="bold")
+
+        self._items = items
+        self._font = font
+        self._radius = radius
+        self._parent_bg = parent_bg
+        self._hover_idx: int = -1
+        self._icon_refs = [ic for _, _, ic, _, _ in items if ic is not None]
+
+        # 计算每一段的精确 DPI 宽度
+        self._segs: list[tuple[int, int]] = []
+        cur_x = 0
+        max_ic_h = 0
+        for _, label, ic, _, _ in items:
+            tw = f_obj.measure(label) if label else 0
+            iw = ic.width() if ic else 0
+            if ic:
+                max_ic_h = max(max_ic_h, ic.height())
+            gap = 5 if (ic and label) else 0
+            sw = max(34, tw + iw + gap + 20)
+            self._segs.append((cur_x, cur_x + sw))
+            cur_x += sw
+
+        self._w_px = max(40, cur_x)
+        self._h_px = max(height, max_ic_h + 12, f_obj.metrics("linespace") + 10)
+        super().__init__(parent, width=self._w_px, height=self._h_px, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
+        self._bg_im: ImageTk.PhotoImage | None = None
+
+        self._redraw()
+        self.bind("<Motion>", self._on_motion)
+        self.bind("<Leave>", lambda _e: self._set_hover(-1))
+        self.bind("<ButtonRelease-1>", self._on_click)
+
+    def _hit_index(self, x: int) -> int:
+        for i, (x0, x1) in enumerate(self._segs):
+            if x0 <= x < x1:
+                return i
+        return -1
+
+    def _set_hover(self, idx: int):
+        if idx != self._hover_idx:
+            self._hover_idx = idx
+            self._redraw()
+
+    def _on_motion(self, event):
+        self._set_hover(self._hit_index(event.x))
+
+    def _on_click(self, event):
+        idx = self._hit_index(event.x)
+        if 0 <= idx < len(self._items):
+            cb = self._items[idx][4]
+            if cb:
+                cb()
+
+    def _redraw(self):
+        self.delete("all")
+        s = 2
+        W, H, R = self._w_px * s, self._h_px * s, self._radius * s
+        bg_rgb = tuple(int(self._parent_bg.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
+        base = Image.new("RGBA", (W, H), (*bg_rgb, 255))
+        grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(grad)
+
+        for i, (x0, x1) in enumerate(self._segs):
+            active = self._items[i][3]
+            hovered = (i == self._hover_idx)
+            if active:
+                t_col, b_col = (188, 212, 236), (214, 230, 246)  # Picasa 沉孔天蓝激活态
+            elif hovered:
+                t_col, b_col = (246, 250, 255), (218, 232, 248)
+            else:
+                t_col, b_col = (252, 253, 254), (225, 228, 234)
+            sx0, sx1 = x0 * s, x1 * s
+            for y in range(H):
+                col = _lerp(t_col, b_col, y / max(1, H - 1))
+                gd.line([(sx0, y), (sx1, y)], fill=(*col, 255))
+            if i > 0:
+                gd.line([(sx0, 2), (sx0, H - 3)], fill=(176, 182, 192, 255), width=2)
+
+        mask = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([1, 1, W - 2, H - 2], radius=R, fill=255)
+        base.paste(grad, (0, 0), mask)
+
+        bd = ImageDraw.Draw(base)
+        bd.rounded_rectangle([1, 1, W - 2, H - 2], radius=R, outline=(168, 174, 184, 255), width=2)
+        bd.rounded_rectangle([3, 3, W - 4, H - 4], radius=max(2, R - 2), outline=(255, 255, 255, 195), width=2)
+
+        self._bg_im = ImageTk.PhotoImage(base.resize((self._w_px, self._h_px), Image.Resampling.LANCZOS).convert("RGB"))
+        self.create_image(0, 0, anchor="nw", image=self._bg_im)
+
+        cy = self._h_px // 2
+        for i, (x0, x1) in enumerate(self._segs):
+            _, label, ic, active, _ = self._items[i]
+            sw = x1 - x0
+            fg = "#1A3D66" if active else "#242930"
+            f_use = (self._font[0], self._font[1], "bold") if active else self._font
+            if ic and label:
+                f_obj = tkfont.Font(family=f_use[0], size=f_use[1], weight=f_use[2] if len(f_use) > 2 else "normal")
+                tw = f_obj.measure(label)
+                tot = ic.width() + 5 + tw
+                px = x0 + max(8, (sw - tot) // 2)
+                self.create_image(px, cy, anchor="w", image=ic)
+                self.create_text(px + ic.width() + 5, cy, anchor="w", text=label, fill=fg, font=f_use)
+            elif ic:
+                self.create_image(x0 + sw // 2, cy, anchor="center", image=ic)
+            else:
+                self.create_text(x0 + sw // 2, cy, anchor="center", text=label, fill=fg, font=f_use)
+
+
+def make_picasa_sunken_pane(parent: tk.Misc, inner_bg: str = "#F3F3F3") -> tuple[tk.Frame, tk.Frame]:
+    """
+    Picasa 3 经典沉孔立体面板框架（外层 1px 柔和灰框 + 内层 1px 顶部/左侧微妙内阴影 + 纯净内底）。
+    返回 (outer_frame, inner_frame)。
+    """
+    outer = tk.Frame(parent, bg="#AEB3BC", padx=1, pady=1)
+    shadow = tk.Frame(outer, bg="#DFE2E7", padx=1, pady=1)
+    shadow.pack(fill="both", expand=True)
+    inner = tk.Frame(shadow, bg=inner_bg)
+    inner.pack(fill="both", expand=True)
+    return outer, inner
 
 
 class PicasaZoomSlider(tk.Canvas):

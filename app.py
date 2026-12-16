@@ -26,10 +26,12 @@ from glass_theme import (
     PicasaPillButton,
     PicasaScrollbar,
     PicasaSectionHeader,
+    PicasaSegmentedBar,
     PicasaZoomSlider,
     apply_windows_glass,
     enable_windows_dpi_awareness,
     make_picasa_card,
+    make_picasa_sunken_pane,
 )
 from lan_sync import LanSyncServer
 from sync_store import (
@@ -160,6 +162,7 @@ class RollEaseDesktopApp(tk.Tk):
         self._filter_only_starred = False
         self._full_zoom: float = 0.0  # 0.0 = 适应窗口；>0 = 实际倍率（1.0 / 1.5 / 2.0）
         self._filmstrip_refs: list[ImageTk.PhotoImage] = []
+        self._collapsed_sections: set[str] = set()
 
         self.lan_server = LanSyncServer(
             db_path=DB_PATH,
@@ -320,37 +323,35 @@ class RollEaseDesktopApp(tk.Tk):
 
         tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
 
-        for tid, ic, tip in [
-            ("albums", "roll_folder", "相册"),
-            ("gps", "gps", "GPS"),
-            ("stock", "film_stock", "库存"),
-            ("cameras", "camera", "相机"),
-            ("sync", "sync", "同步"),
-        ]:
-            PicasaPillButton(
-                top_bar, text=tip, icon=self.assets.get_picasa_icon(ic, 20),
-                active=(self.current_tab == tid), command=lambda t=tid: self._switch_tab(t),
-                height=34, radius=8, font=("Microsoft YaHei UI", 9, "bold" if self.current_tab == tid else "normal"), parent_bg=s.chrome_bg,
-            ).pack(side="left", padx=4, pady=8)
+        # Picasa 3 标志性相连分段视图切换栏（相册 | GPS | 库存 | 相机 | 同步）
+        PicasaSegmentedBar(
+            top_bar,
+            items=[
+                ("albums", "相册", self.assets.get_picasa_icon("roll_folder", 18), self.current_tab == "albums", lambda: self._switch_tab("albums")),
+                ("gps", "GPS", self.assets.get_picasa_icon("gps", 18), self.current_tab == "gps", lambda: self._switch_tab("gps")),
+                ("stock", "库存", self.assets.get_picasa_icon("film_stock", 18), self.current_tab == "stock", lambda: self._switch_tab("stock")),
+                ("cameras", "相机", self.assets.get_picasa_icon("camera", 18), self.current_tab == "cameras", lambda: self._switch_tab("cameras")),
+                ("sync", "同步", self.assets.get_picasa_icon("sync", 18), self.current_tab == "sync", lambda: self._switch_tab("sync")),
+            ],
+            height=34,
+            radius=6,
+            parent_bg=s.chrome_bg,
+        ).pack(side="left", pady=8)
 
-        # 中：Picasa「筛选 / Filters」圆润小胶囊
+        # 中：Picasa 3 相连筛选分段条（★ 星标 | 📍 有GPS | 📂 已关联）
         tk.Frame(top_bar, bg=s.border, width=1, height=24).pack(side="left", padx=10, pady=13)
         tk.Label(top_bar, text="筛选", font=("Microsoft YaHei UI", 9), bg=s.chrome_bg, fg=s.muted).pack(side="left", padx=(0, 6))
-        PicasaPillButton(
-            top_bar, text="⭐ 仅看星标",
-            active=self._filter_only_starred, command=self._toggle_filter_starred,
-            height=32, radius=15, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=4, pady=9)
-        PicasaPillButton(
-            top_bar, text="仅看有GPS", icon=self.assets.get_picasa_icon("gps", 18),
-            active=self._filter_only_gps, command=self._toggle_filter_gps,
-            height=32, radius=15, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=4, pady=9)
-        PicasaPillButton(
-            top_bar, text="已关联目录", icon=self.assets.get_picasa_icon("roll_folder", 18),
-            active=self._filter_only_linked, command=self._toggle_filter_linked,
-            height=32, radius=15, font=("Microsoft YaHei UI", 9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=4, pady=9)
+        PicasaSegmentedBar(
+            top_bar,
+            items=[
+                ("star", "⭐ 星标", None, self._filter_only_starred, self._toggle_filter_starred),
+                ("gps", "有GPS", self.assets.get_picasa_icon("gps", 16), self._filter_only_gps, self._toggle_filter_gps),
+                ("linked", "已关联", self.assets.get_picasa_icon("roll_folder", 16), self._filter_only_linked, self._toggle_filter_linked),
+            ],
+            height=32,
+            radius=6,
+            parent_bg=s.chrome_bg,
+        ).pack(side="left", pady=9)
 
         # 右：Picasa 标志性宽白搜索框
         search_box = tk.Frame(top_bar, bg="#FFFFFF", highlightbackground="#A9B0BA", highlightthickness=1, padx=8, pady=4)
@@ -360,15 +361,19 @@ class RollEaseDesktopApp(tk.Tk):
         ent.pack(side="left", padx=(4, 2))
         ent.bind("<Return>", lambda _e: self._refresh_view())
 
-        # 2. 中部左右分割（左 276px Picasa 目录树 + 右 #EFEFEF 相册画布）
-        pane = tk.PanedWindow(self, orient="horizontal", bg=s.border, sashwidth=4, relief="flat")
-        pane.pack(side="top", fill="both", expand=True)
+        # 2. 中部左右双沉孔立体框架（Picasa 3 标志性 6px 银灰槽沟 + 双内阴影框）
+        mid_shell = tk.Frame(self, bg="#E6E8EC", padx=6, pady=6)
+        mid_shell.pack(side="top", fill="both", expand=True)
 
-        self.left_host = tk.Frame(pane, bg=s.sidebar_bg, width=276)
-        pane.add(self.left_host, minsize=240)
+        pane = tk.PanedWindow(mid_shell, orient="horizontal", bg="#E6E8EC", sashwidth=6, relief="flat")
+        pane.pack(fill="both", expand=True)
 
-        self.stage_host = tk.Frame(pane, bg=s.bg)
-        pane.add(self.stage_host, minsize=640)
+        left_frame_outer, self.left_host = make_picasa_sunken_pane(pane, inner_bg=s.sidebar_bg)
+        left_frame_outer.configure(width=278)
+        pane.add(left_frame_outer, minsize=240)
+
+        right_frame_outer, self.stage_host = make_picasa_sunken_pane(pane, inner_bg=s.bg)
+        pane.add(right_frame_outer, minsize=640)
 
         # 3. Picasa 3 标志性蓝色渐变信息条（28px）
         self.blue_cv = tk.Canvas(self, height=28, bg="#4F80BC", highlightthickness=0)
@@ -556,9 +561,10 @@ class RollEaseDesktopApp(tk.Tk):
 
         cv = tk.Canvas(self.left_host, bg=s.sidebar_bg, highlightthickness=0)
         sb = PicasaScrollbar(self.left_host, command=cv.yview, width=12, parent_bg=s.sidebar_bg)
-        inner = tk.Frame(cv, bg=s.sidebar_bg, padx=8, pady=8)
+        inner = tk.Frame(cv, bg=s.sidebar_bg)
+        win_id = cv.create_window((0, 0), window=inner, anchor="nw")
         inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
-        cv.create_window((0, 0), window=inner, anchor="nw", width=254)
+        cv.bind("<Configure>", lambda e: cv.itemconfig(win_id, width=e.width))
         cv.configure(yscrollcommand=sb.set)
         cv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -586,19 +592,30 @@ class RollEaseDesktopApp(tk.Tk):
             else:
                 unsynced_infos.append((r, g_cnt))
 
+        def _toggle_sec(sec_key: str):
+            if sec_key in self._collapsed_sections:
+                self._collapsed_sections.remove(sec_key)
+            else:
+                self._collapsed_sections.add(sec_key)
+            self._build_picasa_left_tree()
+
         def _render_roll_rows(items: list[tuple[dict, int]], icon_name: str, group_by_year: bool = False):
-            ic = self.assets.get_picasa_icon(icon_name, 22)
+            ic = self.assets.get_picasa_icon(icon_name, 20)
             last_year = None
             for r, g_cnt in items:
                 if group_by_year:
                     yr = fmt_year(r.get("loadedDateMillis"))
                     if yr != last_year:
                         last_year = yr
-                        tk.Label(inner, text=yr, font=("Segoe UI", 9), bg=s.sidebar_bg, fg="#88909A", padx=6, pady=2, anchor="w").pack(fill="x")
+                        # Picasa 3 经典年份横线分隔条（2026 ──────────────）
+                        yr_row = tk.Frame(inner, bg=s.sidebar_bg, padx=8, pady=3)
+                        yr_row.pack(fill="x")
+                        tk.Label(yr_row, text=yr, font=("Segoe UI", 8), bg=s.sidebar_bg, fg="#858C96").pack(side="left", padx=(0, 6))
+                        tk.Frame(yr_row, bg="#D4D7DD", height=1).pack(side="left", fill="x", expand=True, pady=6)
                 is_sel = (self.current_tab == "albums" and r["syncId"] == self.selected_roll_id)
                 row_bg = sel_bg if is_sel else s.sidebar_bg
                 row_fg = "#FFFFFF" if is_sel else s.text
-                row = tk.Frame(inner, bg=row_bg, padx=8, pady=4, cursor="hand2")
+                row = tk.Frame(inner, bg=row_bg, padx=12, pady=4, cursor="hand2")
                 row.pack(fill="x")
                 if ic:
                     ic_lbl = tk.Label(row, image=ic, bg=row_bg)
@@ -607,7 +624,7 @@ class RollEaseDesktopApp(tk.Tk):
                     ic_lbl = None
                 cnt_txt = f"({r.get('shotCount', 0)})"
                 gps_dot = " 📍" if g_cnt > 0 else ""
-                lbl = tk.Label(row, text=f"{r['filmName'][:14]} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
+                lbl = tk.Label(row, text=f"{r['filmName'][:15]} {cnt_txt}{gps_dot}", font=("Microsoft YaHei UI", 9), bg=row_bg, fg=row_fg, anchor="w")
                 lbl.pack(side="left", fill="x", expand=True)
 
                 def _pick(_e=None, sid=r["syncId"]):
@@ -622,15 +639,22 @@ class RollEaseDesktopApp(tk.Tk):
                     w.bind("<Button-1>", _pick)
                     w.bind("<Button-3>", lambda e, rec_item=r: self._show_roll_context_menu(e, rec_item))
 
-        # 左侧只保留 3 个纯净的相册/信息目录分组（右键任意项弹出管理/删除菜单）
-        PicasaSectionHeader(inner, text=f"▾  胶卷相册 ({len(matched_list)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(0, 4))
-        _render_roll_rows(matched_list, "roll_folder", group_by_year=True)
-
-        PicasaSectionHeader(inner, text=f"▾  未同步相册 ({len(unsynced_albums)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(10, 4))
-        _render_roll_rows(unsynced_albums, "roll_folder", group_by_year=False)
-
-        PicasaSectionHeader(inner, text=f"▾  未同步信息 ({len(unsynced_infos)})", width=238, height=30, parent_bg=s.sidebar_bg).pack(fill="x", pady=(10, 4))
-        _render_roll_rows(unsynced_infos, "sync", group_by_year=False)
+        # 左侧 3 个 100% 全宽贴边相连的可折叠 Picasa 3 分组标题栏（带白银圆纽+绿三角）
+        for sec_key, sec_title, sec_items, sec_ic, by_year in [
+            ("matched", f"胶卷相册 ({len(matched_list)})", matched_list, "roll_folder", True),
+            ("unsynced_album", f"未同步相册 ({len(unsynced_albums)})", unsynced_albums, "roll_folder", False),
+            ("unsynced_info", f"未同步信息 ({len(unsynced_infos)})", unsynced_infos, "sync", False),
+        ]:
+            is_col = sec_key in self._collapsed_sections
+            PicasaSectionHeader(
+                inner,
+                text=sec_title,
+                collapsed=is_col,
+                on_toggle=lambda k=sec_key: _toggle_sec(k),
+                height=29,
+            ).pack(fill="x")
+            if not is_col:
+                _render_roll_rows(sec_items, sec_ic, group_by_year=by_year)
 
     def _refresh_view(self):
         self._build_picasa_left_tree()
@@ -818,19 +842,21 @@ class RollEaseDesktopApp(tk.Tk):
         sub_txt = f"{fmt_date(rec.get('loadedDateMillis'))}  ·  {rec['camera']}  ·  {len(photos) if photos else rec.get('shotCount', 0)} 张  ·  📍 GPS {gps_count} 帧"
         tk.Label(title_col, text=sub_txt, font=("Microsoft YaHei UI", 9), bg=s.bg, fg=s.muted).pack(anchor="w", pady=(1, 0))
 
-        # 右上角：3 种看图模式一键切换（分栏预览 / 大图平铺 / 全屏看图）
+        # 右上角：Picasa 相连分段看图模式切换栏（分栏预览 | 大图平铺 | 全屏看图）
         mode_box = tk.Frame(top_row, bg=s.bg)
         mode_box.pack(side="right", anchor="ne")
         tk.Label(mode_box, text="看图模式", font=("Microsoft YaHei UI", 8), bg=s.bg, fg=s.muted).pack(anchor="e")
-        mode_row = tk.Frame(mode_box, bg=s.bg)
-        mode_row.pack(anchor="e", pady=(3, 0))
-        PicasaPillButton(mode_row, text="分栏预览", active=(self.view_mode == "split"), command=lambda: self._set_view_mode("split"), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=2)
-        PicasaPillButton(mode_row, text="大图平铺", active=(self.view_mode == "grid"), command=lambda: self._set_view_mode("grid"), height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg).pack(side="left", padx=2)
-        PicasaPillButton(
-            mode_row, text="全屏看图", active=(self.view_mode == "full"),
-            command=lambda: self._set_view_mode("full") if photos else messagebox.showinfo("提示", "请先关联成片文件夹"),
-            height=28, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.bg,
-        ).pack(side="left", padx=2)
+        PicasaSegmentedBar(
+            mode_box,
+            items=[
+                ("split", "分栏预览", None, self.view_mode == "split", lambda: self._set_view_mode("split")),
+                ("grid", "大图平铺", None, self.view_mode == "grid", lambda: self._set_view_mode("grid")),
+                ("full", "全屏看图", None, self.view_mode == "full", lambda: self._set_view_mode("full") if photos else messagebox.showinfo("提示", "请先关联成片文件夹")),
+            ],
+            height=30,
+            radius=6,
+            parent_bg=s.bg,
+        ).pack(anchor="e", pady=(3, 0))
 
         bucket = classify_roll_bucket(rec)
         btn_strip = tk.Frame(hdr, bg=s.bg)
