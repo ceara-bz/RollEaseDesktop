@@ -511,7 +511,7 @@ class RollEaseDesktopApp(tk.Tk):
 
         # 2. 先打包底部固定底栏与 19px 纤细钢蓝信息条，最后打包中部 expand 区域，
         #    彻底根治 1060×680 最小窗口下底栏被挤出裁切的问题（P1-C）！
-        self.dock = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=self._px(58), padx=10, pady=5)
+        self.dock = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=max(60, self._px(60)), padx=10, pady=4)
         self.dock.pack(side="bottom", fill="x")
         self.dock.pack_propagate(False)
         dock = self.dock
@@ -542,7 +542,7 @@ class RollEaseDesktopApp(tk.Tk):
         right_frame_outer.pack(side="left", fill="both", expand=True)
 
         # 左：白色沉孔「照片托盘 Photo Tray」
-        tray_box = tk.Frame(dock, bg="#FFFFFF", highlightbackground="#B4BAC4", highlightthickness=1, width=self._px(220), height=self._px(46), padx=5, pady=3)
+        tray_box = tk.Frame(dock, bg="#FFFFFF", highlightbackground="#B4BAC4", highlightthickness=1, width=self._px(236), height=self._px(48), padx=6, pady=2)
         tray_box.pack(side="left")
         tray_box.pack_propagate(False)
 
@@ -615,16 +615,16 @@ class RollEaseDesktopApp(tk.Tk):
             self.top_bar, text="导入照片", icon=self.assets.get_picasa_icon("roll_folder", 18),
             variant="silver", command=self._import_local_photo_folder, height=self._px(29), radius=6,
             font=self._font(9, "bold"), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(0, 6), pady=3)
+        ).pack(side="left", padx=(0, 4), pady=3)
 
         PicasaPillButton(
             self.top_bar, text="扫码同步", icon=self.assets.get_picasa_icon("sync", 18),
             variant="blue" if self.current_tab == "sync" else "silver",
             command=lambda: self._switch_tab("sync"), height=self._px(29), radius=6,
             font=self._font(9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(0, 8), pady=3)
+        ).pack(side="left", padx=(0, 6), pady=3)
 
-        tk.Frame(self.top_bar, bg=s.border, width=1, height=22).pack(side="left", padx=(0, 8), pady=6)
+        tk.Frame(self.top_bar, bg=s.border, width=1, height=22).pack(side="left", padx=(0, 6), pady=6)
 
         PicasaSegmentedBar(
             self.top_bar,
@@ -650,15 +650,15 @@ class RollEaseDesktopApp(tk.Tk):
             radius=5,
             font=self._font(8),
             parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(8, 0), pady=3)
+        ).pack(side="left", padx=(6, 0), pady=3)
 
         # 右侧最右：Picasa 3 蓝框（#7BA3C7）实时搜索框 + 2× 浅蓝玻璃放大镜
-        search_box = tk.Frame(self.top_bar, bg="#FFFFFF", highlightbackground="#7BA3C7", highlightthickness=1, padx=6, pady=3)
-        search_box.pack(side="right", padx=(10, 0), pady=4)
+        search_box = tk.Frame(self.top_bar, bg="#FFFFFF", highlightbackground="#7BA3C7", highlightthickness=1, padx=5, pady=3)
+        search_box.pack(side="right", padx=(6, 0), pady=4)
         lens_ic = render_picasa_search_lens(15)
         self._ui_refs.append(lens_ic)
         tk.Label(search_box, image=lens_ic, bg="#FFFFFF").pack(side="left", padx=(0, 4))
-        ent = tk.Entry(search_box, textvariable=self._search_var, width=22, font=self._font(9), bg="#FFFFFF", fg=s.text, relief="flat")
+        ent = tk.Entry(search_box, textvariable=self._search_var, width=14, font=self._font(9), bg="#FFFFFF", fg=s.text, relief="flat")
         ent.pack(side="left")
         ent.bind("<Return>", lambda _e: self._apply_search_filter())
         self._search_entry = ent
@@ -673,7 +673,7 @@ class RollEaseDesktopApp(tk.Tk):
                 ("linked", "仅看已关联目录", self._filter_only_linked, self._toggle_filter_linked),
             ],
             parent_bg=s.chrome_bg,
-        ).pack(side="right", padx=(6, 4))
+        ).pack(side="right", padx=(4, 2))
 
     def _on_search_changed(self):
         if self._search_debounce_job is not None:
@@ -1233,11 +1233,13 @@ class RollEaseDesktopApp(tk.Tk):
             bar_parts.append("预览匹配 · 未写EXIF")
             self.slim_blue_cv.itemconfig(self.slim_blue_text_id, text="   |   ".join(bar_parts))
 
-            second_line = spec_str or (specs["note"][:18] if specs["note"] else gps_txt)
+            second_raw = spec_str or (specs["note"][:18] if specs["note"] else gps_txt)
+            second_line = second_raw if len(second_raw) <= 15 else (second_raw[:14] + "…")
+            short_n = name_txt if len(name_txt) <= 11 else (name_txt[:10] + "…")
             if len(self.selected_frames) > 1:
-                self.tray_info_lbl.config(text=f"已选 {len(self.selected_frames)} 张（主帧 #{frame_no:02d}）\n{second_line}", fg=s.text)
+                self.tray_info_lbl.config(text=f"已选 {len(self.selected_frames)} 张 (#{frame_no:02d})\n{second_line}", fg=s.text)
             else:
-                self.tray_info_lbl.config(text=f"#{frame_no:02d} · {name_txt[:14]}\n{second_line}", fg=s.text)
+                self.tray_info_lbl.config(text=f"#{frame_no:02d} · {short_n}\n{second_line}", fg=s.text)
         else:
             self.slim_blue_cv.itemconfig(self.slim_blue_text_id, text=f"RollEase Desktop {APP_VERSION} · 单击缩略图按文件名顺序预览拍摄参数（不自动改写原图 EXIF）")
             self.tray_info_lbl.config(text="照片托盘\n单击缩略图预览", fg=s.muted)
@@ -1357,37 +1359,42 @@ class RollEaseDesktopApp(tk.Tk):
             self._render_inline_fullscreen_viewer(rec, photos, fno, frame_map, exif_by_frame)
             return
 
-        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=26, pady=12)
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=22, pady=10)
         hdr.pack(fill="x")
 
+        # 第 1 行（grid）：左为 Georgia 标题，右为主操作按钮（绿按钮），永不与次级链接抢宽度
         top_row = tk.Frame(hdr, bg=s.bg)
         top_row.pack(fill="x")
+        top_row.columnconfigure(0, weight=1)
 
-        title_col = tk.Frame(top_row, bg=s.bg)
-        title_col.pack(side="left", fill="x", expand=True)
         # 官方 Picasa 3 constants.ui: alayout_titleFont=Georgia, alayout_titleSize=20, alayout_titleColor=#634B45
-        tk.Label(title_col, text=rec["filmName"], font=self._font(20, family="Georgia"), bg=s.bg, fg="#634B45").pack(anchor="w")
-        sub_txt = f"{fmt_date(rec.get('loadedDateMillis'))}  ·  {rec['camera']}  ·  {len(photos) if photos else rec.get('shotCount', 0)} 张  ·  GPS {gps_count} 帧"
-        tk.Label(title_col, text=sub_txt, font=self._font(9), bg=s.bg, fg=s.muted).pack(anchor="w", pady=(2, 0))
+        tk.Label(top_row, text=rec["filmName"], font=self._font(20, family="Georgia"), bg=s.bg, fg="#634B45", anchor="w").grid(row=0, column=0, sticky="ew", padx=(0, 10))
 
         bucket = classify_roll_bucket(rec)
-        act_col = tk.Frame(top_row, bg=s.bg)
-        act_col.pack(side="right", anchor="ne", pady=(4, 0))
         if bucket == "unsynced_album":
-            PicasaPillButton(act_col, text="匹配手机信息 → 归入胶卷相册", icon=self.assets.get_picasa_icon("sync", 15), variant="green", command=lambda: self._match_phone_roll_dialog(rec), height=28, radius=6, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=(0, 6))
+            PicasaPillButton(top_row, text="匹配手机信息 → 归入胶卷相册", icon=self.assets.get_picasa_icon("sync", 15), variant="green", command=lambda: self._match_phone_roll_dialog(rec), height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.bg).grid(row=0, column=1, sticky="e")
         elif bucket == "unsynced_info":
-            PicasaPillButton(act_col, text="匹配本地相册 → 归入胶卷相册", icon=self.assets.get_picasa_icon("roll_folder", 15), variant="green", command=lambda: self._match_local_album_dialog(rec), height=28, radius=6, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.bg).pack(side="left", padx=(0, 6))
+            PicasaPillButton(top_row, text="匹配本地相册 → 归入胶卷相册", icon=self.assets.get_picasa_icon("roll_folder", 15), variant="green", command=lambda: self._match_local_album_dialog(rec), height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.bg).grid(row=0, column=1, sticky="e")
 
+        # 第 2 行（grid）：左为拍摄日期/相机/张数/GPS 副标题，右为 4 个紧凑操作链接，任何窗口宽度零裁切
+        sub_row = tk.Frame(hdr, bg=s.bg)
+        sub_row.pack(fill="x", pady=(3, 0))
+        sub_row.columnconfigure(0, weight=1)
+        sub_txt = f"{fmt_date(rec.get('loadedDateMillis'))}  ·  {rec['camera']}  ·  {len(photos) if photos else rec.get('shotCount', 0)} 张  ·  GPS {gps_count} 帧"
+        tk.Label(sub_row, text=sub_txt, font=self._font(9), bg=s.bg, fg=s.muted, anchor="w").grid(row=0, column=0, sticky="ew", padx=(0, 10))
+
+        link_box = tk.Frame(sub_row, bg=s.bg)
+        link_box.grid(row=0, column=1, sticky="e")
         for link_txt, link_cmd in [
             ("编辑卷信息", lambda: self._edit_roll_meta_dialog(rec)),
             ("批量设GPS", lambda: self._batch_set_gps_dialog(rec)),
             ("导入GPX", lambda: self._import_gpx_for_roll(rec)),
         ]:
-            lnk = tk.Label(act_col, text=link_txt, font=("Microsoft YaHei UI", 9), bg=s.bg, fg="#25648B", cursor="hand2")
+            lnk = tk.Label(link_box, text=link_txt, font=self._font(9), bg=s.bg, fg="#25648B", cursor="hand2")
             lnk.pack(side="left", padx=6)
             lnk.bind("<Button-1>", lambda _e, fn=link_cmd: fn())
         if album_dir:
-            lnk_dir = tk.Label(act_col, text="打开目录", font=("Microsoft YaHei UI", 9), bg=s.bg, fg="#25648B", cursor="hand2")
+            lnk_dir = tk.Label(link_box, text="打开目录", font=self._font(9), bg=s.bg, fg="#25648B", cursor="hand2")
             lnk_dir.pack(side="left", padx=(6, 0))
             lnk_dir.bind("<Button-1>", lambda _e, d=album_dir: os.startfile(str(d)))
 
@@ -1708,18 +1715,24 @@ class RollEaseDesktopApp(tk.Tk):
 
         act = tk.Frame(info, bg=s.surface)
         act.pack(fill="x")
+        act.columnconfigure(0, weight=1)
+        act_left = tk.Frame(act, bg=s.surface)
+        act_left.grid(row=0, column=0, sticky="w")
+        act_right = tk.Frame(act, bg=s.surface)
+        act_right.grid(row=0, column=1, sticky="e")
+
         PicasaPillButton(
-            act, text="编辑 GPS", icon=self.assets.get_picasa_icon("gps", 14), height=25, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
+            act_left, text="设GPS", icon=self.assets.get_picasa_icon("gps", 14), height=25, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
             command=lambda: self._edit_single_frame_gps_dialog(state["rec"], state["frame_no"], state["fmeta"]) if state["rec"] else None,
         ).pack(side="left")
         map_btn = PicasaPillButton(
-            act, text="地图", variant="blue", height=25, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
+            act_left, text="地图", variant="blue", height=25, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface,
             command=lambda: self._open_gps_in_map(float(state["fmeta"]["latitude"]), float(state["fmeta"]["longitude"])) if (state["fmeta"] and state["fmeta"].get("latitude") is not None) else None,
         )
-        zoom_lbl = tk.Label(act, text="适应", font=("Consolas", 8), bg=s.surface, fg="#25648B", padx=4)
-        zoom_lbl.pack(side="right", padx=(4, 0))
-        PicasaPillButton(act, text="100%", height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface, command=lambda: zoom_cv.set_zoom(1.0, fast=False)).pack(side="right", padx=1)
-        PicasaPillButton(act, text="适应", height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface, command=lambda: zoom_cv.set_fit()).pack(side="right", padx=1)
+        zoom_lbl = tk.Label(act_right, text="适应", font=("Consolas", 8), bg=s.surface, fg="#25648B", padx=3)
+        zoom_lbl.pack(side="right", padx=(2, 0))
+        PicasaPillButton(act_right, text="100%", height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface, command=lambda: zoom_cv.set_zoom(1.0, fast=False)).pack(side="right", padx=1)
+        PicasaPillButton(act_right, text="适应", height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=s.surface, command=lambda: zoom_cv.set_fit()).pack(side="right", padx=1)
 
         # 3. 最后打包中间大图区（自动吃满剩余高度，绝不挤掉底部信息卡）
         img_wrap = tk.Frame(host, bg="#1C2026")
@@ -1767,7 +1780,7 @@ class RollEaseDesktopApp(tk.Tk):
         ui["state"].update({"rec": rec, "frame_no": frame_no, "path": path, "fmeta": fmeta})
 
         is_star = str(path.resolve()).lower() in self.store.get_starred_photos()
-        short_name = path.name if len(path.name) <= 18 else (path.name[:16] + "…")
+        short_name = path.name if len(path.name) <= 13 else (path.name[:11] + "…")
         ui["title_lbl"].config(text=f"#{frame_no:02d}/{len(photos)} · {short_name}")
         ui["star_lbl"].config(
             text=("★" if is_star else "☆"),
@@ -1803,7 +1816,7 @@ class RollEaseDesktopApp(tk.Tk):
 
         has_gps = bool(specs["gps"] and fmeta and fmeta.get("latitude") is not None)
         if has_gps and not ui["map_shown"]:
-            ui["map_btn"].pack(side="left", padx=6)
+            ui["map_btn"].pack(side="left", padx=(3, 0))
             ui["map_shown"] = True
         elif not has_gps and ui["map_shown"]:
             ui["map_btn"].pack_forget()
@@ -1905,42 +1918,59 @@ class RollEaseDesktopApp(tk.Tk):
         side_title_fg = "#D8C5B8" if is_dark else "#634B45"
 
         side_vals: dict[str, tk.Label] = {}
-        side = tk.Frame(body, bg=side_bg, width=self._px(284), highlightbackground=side_bd, highlightthickness=1, padx=12, pady=10)
+        side = tk.Frame(body, bg=side_bg, width=self._px(286), highlightbackground=side_bd, highlightthickness=1, padx=10, pady=8)
         side_frame = side
         if not self._full_side_collapsed:
             side.pack(side="right", fill="y", padx=(0, 8), pady=6)
         side.pack_propagate(False)
-        tk.Label(side, text="拍摄参数与 EXIF 预览", font=self._font(10, "bold"), bg=side_bg, fg=side_title_fg).pack(anchor="w", pady=(0, 8))
+        tk.Label(side, text="拍摄参数与 EXIF 预览", font=self._font(10, "bold"), bg=side_bg, fg=side_title_fg).pack(side="top", anchor="w", pady=(0, 6))
 
-        grid_meta = tk.Frame(side, bg=side_bg)
-        grid_meta.pack(fill="x")
+        # 先打包底部固定操作区，确保「编辑本帧 GPS」「在地图中查看」在任何字号和窗口高度下永不溢出裁切！
+        side_footer = tk.Frame(side, bg=side_bg)
+        side_footer.pack(side="bottom", fill="x")
+        tk.Frame(side_footer, bg=side_bd, height=1).pack(fill="x", pady=(4, 6))
+        PicasaPillButton(
+            side_footer, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 15), height=self._px(27), radius=6, font=self._font(9), parent_bg=side_bg,
+            command=lambda: self._edit_single_frame_gps_dialog(state["rec"], state["frame_no"], state["fmeta"]),
+        ).pack(fill="x", pady=2)
+        side_map_slot = tk.Frame(side_footer, bg=side_bg)
+        side_map_slot.pack(fill="x")
+        side_map_btn = PicasaPillButton(
+            side_map_slot, text="在地图中查看", variant="blue", height=self._px(27), radius=6, font=self._font(9), parent_bg=side_bg,
+            command=lambda: self._open_gps_in_map(float(state["fmeta"]["latitude"]), float(state["fmeta"]["longitude"])) if (state["fmeta"] and state["fmeta"].get("latitude") is not None) else None,
+        )
+        tk.Label(side_footer, text="滚轮缩放 · 拖拽平移 · Ctrl+0 适应", font=self._font(8), bg=side_bg, fg=side_muted, justify="left").pack(anchor="w", pady=(6, 0))
+
+        # 中部参数表使用可滚动 Canvas，大字号或长笔记时丝滑滚动、绝不顶掉底部按钮
+        meta_wrap = tk.Frame(side, bg=side_bg)
+        meta_wrap.pack(side="top", fill="both", expand=True)
+        meta_cv = tk.Canvas(meta_wrap, bg=side_bg, highlightthickness=0)
+        meta_sb = PicasaScrollbar(meta_wrap, command=meta_cv.yview, width=12, parent_bg=side_bg)
+        grid_meta = tk.Frame(meta_cv, bg=side_bg)
+        meta_win = meta_cv.create_window((0, 0), window=grid_meta, anchor="nw")
+        grid_meta.bind("<Configure>", lambda _e: meta_cv.configure(scrollregion=meta_cv.bbox("all")))
+        meta_cv.configure(yscrollcommand=meta_sb.set)
+        meta_cv.pack(side="left", fill="both", expand=True)
+        meta_sb.pack(side="right", fill="y")
+        self._bind_canvas_wheel(meta_cv)
+
         grid_meta.columnconfigure(1, weight=1)
         for row_i, (key_k, k_lbl) in enumerate([
             ("film", "胶卷"), ("camera", "相机"), ("lens", "镜头"), ("exp", "光圈/快门"),
             ("iso", "ISO"), ("res", "分辨率"), ("gps", "GPS"), ("note", "笔记"),
         ]):
-            tk.Label(grid_meta, text=k_lbl, anchor="nw", font=self._font(8), bg=side_bg, fg=side_muted).grid(row=row_i, column=0, sticky="nw", padx=(0, 8), pady=3)
+            tk.Label(grid_meta, text=k_lbl, anchor="nw", font=self._font(8), bg=side_bg, fg=side_muted).grid(row=row_i, column=0, sticky="nw", padx=(0, 8), pady=2)
             v_l = tk.Label(grid_meta, text="—", anchor="nw", justify="left", font=self._font(9), bg=side_bg, fg=side_fg)
-            v_l.grid(row=row_i, column=1, sticky="ew", pady=3)
+            v_l.grid(row=row_i, column=1, sticky="ew", pady=2)
             side_vals[key_k] = v_l
 
-        def _on_side_resize(e):
-            wl = max(120, e.width - self._px(104))
+        def _on_meta_resize(e):
+            meta_cv.itemconfig(meta_win, width=e.width)
+            wl = max(100, e.width - self._px(96))
             for lbl_v in side_vals.values():
                 lbl_v.config(wraplength=wl)
 
-        side.bind("<Configure>", _on_side_resize)
-
-        tk.Frame(side, bg=side_bd, height=1).pack(fill="x", pady=8)
-        PicasaPillButton(
-            side, text="编辑本帧 GPS", icon=self.assets.get_picasa_icon("gps", 15), height=self._px(27), radius=6, font=self._font(9), parent_bg=side_bg,
-            command=lambda: self._edit_single_frame_gps_dialog(state["rec"], state["frame_no"], state["fmeta"]),
-        ).pack(fill="x", pady=3)
-        side_map_btn = PicasaPillButton(
-            side, text="在地图中查看", variant="blue", height=self._px(27), radius=6, font=self._font(9), parent_bg=side_bg,
-            command=lambda: self._open_gps_in_map(float(state["fmeta"]["latitude"]), float(state["fmeta"]["longitude"])) if (state["fmeta"] and state["fmeta"].get("latitude") is not None) else None,
-        )
-        tk.Label(side, text="滚轮/Alt+滚轮平滑缩放 · 左键拖拽平移 · Ctrl+0 适应 · Ctrl+1 100%", font=self._font(8), bg=side_bg, fg=side_muted, wraplength=self._px(252), justify="left").pack(anchor="w", pady=(8, 0))
+        meta_cv.bind("<Configure>", _on_meta_resize)
 
         slot_widgets: list[tuple[tk.Frame, tk.Label, list]] = []
         for _ in range(min(11, len(photos))):
@@ -2264,23 +2294,27 @@ class RollEaseDesktopApp(tk.Tk):
         if preview["jpg_count"] == 0:
             messagebox.showinfo("提示", "当前目录下未找到可写入 EXIF 的 JPG 文件。")
             return
+        allow_partial = False
         if preview["mismatch"]:
-            messagebox.showwarning(
-                "帧数不匹配 · 已中止写入",
-                f"当前目录共有 {preview['jpg_count']} 张 JPG，但记录了 {preview['exif_entry_count']} 帧（最大帧号 #{preview['max_frame']}）。\n\n"
-                "为防止 GPS 坐标与拍摄时间错标到错误照片，系统已拒绝自动写入。",
-            )
-            return
+            if preview["max_frame"] > preview["jpg_count"]:
+                messagebox.showwarning(
+                    "帧数不匹配 · 已中止写入",
+                    f"当前目录共有 {preview['jpg_count']} 张 JPG，但记录的最大帧号为 #{preview['max_frame']}（共 {preview['exif_entry_count']} 帧）。\n\n"
+                    "为防止 GPS 坐标与拍摄时间错标到错误照片，系统已拒绝自动写入。",
+                )
+                return
+            allow_partial = True
         gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None)
         sample_pairs = preview.get("sample") or []
         sample_txt = "，".join(f"#{fno:02d} → {fname}" for fno, fname in sample_pairs) if sample_pairs else "（无）"
+        partial_hint = f"\n（提示：仅前 {preview['exif_entry_count']} 帧含独立拍摄/GPS 记录，其余照片仅写入卷级相机与胶卷型号）" if allow_partial else ""
         ok = messagebox.askyesno(
             "写入前预览 · 确认批量写入 EXIF + GPS？",
-            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 帧）\n示例映射：{sample_txt}\n\n是否继续？",
+            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 帧）\n示例映射：{sample_txt}{partial_hint}\n\n是否继续？",
         )
         if not ok:
             return
-        written, gps_written, skipped, failed = write_roll_exif(album_dir, rec, frame_exif)
+        written, gps_written, skipped, failed = write_roll_exif(album_dir, rec, frame_exif, allow_mismatch=allow_partial)
         messagebox.showinfo("EXIF / GPS 写入完成", f"成功写入 {written} 张 JPG（含 GPS {gps_written} 帧），跳过 {skipped} 张，失败 {failed} 张。")
 
     def _import_csv_for_roll(self, rec: dict):
@@ -2479,9 +2513,17 @@ class RollEaseDesktopApp(tk.Tk):
             command=self._darkroom_open_single_file,
         ).grid(row=0, column=0, sticky="w", padx=(0, 8))
 
+        def _fmt_darkroom_title(p_obj: Path | None, idx_1: int | None = None) -> str:
+            if p_obj is None:
+                return "暗房 · 请打开一张翻拍底片"
+            nm = p_obj.name if len(p_obj.name) <= 16 else (p_obj.name[:14] + "…")
+            if idx_1 is not None and photos:
+                return f"暗房 #{idx_1:02d}/{len(photos)} · {nm}"
+            return f"暗房 · {nm}"
+
         title_lbl = tk.Label(
             top,
-            text=(f"翻拍冲扫暗房 · {cur_path.name}" if cur_path else "翻拍冲扫暗房 · 请先导入照片或打开一张翻拍底片"),
+            text=_fmt_darkroom_title(cur_path, (cur_idx + 1) if (cur_path and photos and self._darkroom_custom_path is None) else None),
             font=self._font(9, "bold"),
             bg=s.chrome_bg,
             fg=s.text,
@@ -2502,13 +2544,20 @@ class RollEaseDesktopApp(tk.Tk):
         body = tk.Frame(root_wrap, bg="#1C2026")
         body.pack(side="top", fill="both", expand=True)
 
-        # 右侧控制面板（带滚动，适配所有屏幕高度与大字号）
+        # 右侧控制面板（底部固定导出栏 + 上方滚动调色区，任何屏幕高度与大字号下导出按钮永远可见！）
         ctrl_outer = tk.Frame(body, bg=s.surface, width=self._px(316), highlightbackground=s.border, highlightthickness=1)
         ctrl_outer.pack(side="right", fill="y")
         ctrl_outer.pack_propagate(False)
 
-        ctrl_cv = tk.Canvas(ctrl_outer, bg=s.surface, highlightthickness=0)
-        ctrl_sb = PicasaScrollbar(ctrl_outer, command=ctrl_cv.yview, width=14, parent_bg=s.surface)
+        ctrl_footer = tk.Frame(ctrl_outer, bg=s.surface, padx=12, pady=8)
+        ctrl_footer.pack(side="bottom", fill="x")
+        tk.Frame(ctrl_outer, bg="#E6E8EC", height=1).pack(side="bottom", fill="x")
+
+        ctrl_scroll_wrap = tk.Frame(ctrl_outer, bg=s.surface)
+        ctrl_scroll_wrap.pack(side="top", fill="both", expand=True)
+
+        ctrl_cv = tk.Canvas(ctrl_scroll_wrap, bg=s.surface, highlightthickness=0)
+        ctrl_sb = PicasaScrollbar(ctrl_scroll_wrap, command=ctrl_cv.yview, width=14, parent_bg=s.surface)
         ctrl_inner = tk.Frame(ctrl_cv, bg=s.surface, padx=12, pady=10)
         ctrl_win = ctrl_cv.create_window((0, 0), window=ctrl_inner, anchor="nw")
         ctrl_inner.bind("<Configure>", lambda _e: ctrl_cv.configure(scrollregion=ctrl_cv.bbox("all")))
@@ -2572,7 +2621,7 @@ class RollEaseDesktopApp(tk.Tk):
                 self.selected_frame_no = nxt + 1
                 self.selected_photo_path = photos[nxt]
                 base_pil_cache[0] = None
-                title_lbl.config(text=f"翻拍冲扫暗房 · #{nxt + 1:02d}/{len(photos)} · {photos[nxt].name}")
+                title_lbl.config(text=_fmt_darkroom_title(photos[nxt], nxt + 1))
                 _render_preview(reset_view=True)
 
         compare_btn = tk.Label(
@@ -2753,9 +2802,12 @@ class RollEaseDesktopApp(tk.Tk):
                 self.store.import_local_photo_folders(out_dir)
                 self._refresh_view()
 
-        PicasaPillButton(ctrl_inner, text="导出当前正片 (developed/)", variant="green", height=self._px(30), radius=6, font=self._font(9, "bold"), parent_bg=s.surface, command=_export_single).pack(fill="x", pady=3)
-        PicasaPillButton(ctrl_inner, text=f"整卷批量冲洗 ({len(photos)} 张)", variant="blue", height=self._px(28), radius=6, font=self._font(9), parent_bg=s.surface, command=_export_roll_batch).pack(fill="x", pady=3)
-        PicasaPillButton(ctrl_inner, text="重置全部参数", height=self._px(26), radius=5, font=self._font(8), parent_bg=s.surface, command=_reset_all).pack(fill="x", pady=(4, 0))
+        PicasaPillButton(ctrl_footer, text="导出当前正片 (developed/)", variant="green", height=self._px(30), radius=6, font=self._font(9, "bold"), parent_bg=s.surface, command=_export_single).pack(fill="x", pady=(0, 4))
+        sub_exp = tk.Frame(ctrl_footer, bg=s.surface)
+        sub_exp.pack(fill="x")
+        sub_exp.columnconfigure(0, weight=1)
+        PicasaPillButton(sub_exp, text=f"整卷批量冲洗 ({len(photos)}张)", variant="blue", height=self._px(27), radius=6, font=self._font(8), parent_bg=s.surface, command=_export_roll_batch).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        PicasaPillButton(sub_exp, text="重置", height=self._px(27), radius=5, font=self._font(8), parent_bg=s.surface, command=_reset_all).grid(row=0, column=1, sticky="e")
 
         _render_preview(reset_view=True)
 
@@ -2784,18 +2836,21 @@ class RollEaseDesktopApp(tk.Tk):
         photos = list_roll_photos(album_dir) if album_dir else []
         frame_map, _ = parse_notes_by_frame(rec.get("shootNote"))
 
-        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=20, pady=10)
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=18, pady=10)
         hdr.pack(fill="x")
+        hdr.columnconfigure(1, weight=1)
         ic = self.assets.get_picasa_icon("gps", 32)
         if ic:
-            tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 10))
+            tk.Label(hdr, image=ic, bg=s.bg).grid(row=0, column=0, sticky="w", padx=(0, 10))
         col = tk.Frame(hdr, bg=s.bg)
-        col.pack(side="left", fill="x", expand=True)
-        tk.Label(col, text=f"{rec['filmName']} — GPS 轨迹地图与帧级坐标台", font=self._font(14, "bold", family="Georgia"), bg=s.bg, fg="#634B45").pack(anchor="w")
-        tk.Label(col, text=f"相机：{rec['camera']}  ·  已标记 GPS：{gps_cnt} / {total_frames} 帧  ·  单击表格定位地图 · 双击编辑 · 右键地图拾取坐标", font=self._font(8), bg=s.bg, fg=s.muted).pack(anchor="w")
-        PicasaPillButton(hdr, text="导出GPX", icon=self.assets.get_picasa_icon("export_gpx", 14), command=lambda: self._export_gpx_for_roll(rec, frame_exif), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="right", padx=3)
-        PicasaPillButton(hdr, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="right", padx=3)
-        PicasaPillButton(hdr, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="right", padx=3)
+        col.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        tk.Label(col, text=f"{rec['filmName']} — GPS 轨迹与坐标台", font=self._font(14, "bold", family="Georgia"), bg=s.bg, fg="#634B45", anchor="w").pack(anchor="w")
+        tk.Label(col, text=f"相机：{rec['camera']}  ·  已标记 GPS：{gps_cnt} / {total_frames} 帧  ·  单击定位 · 双击编辑 · 右键地图拾取", font=self._font(8), bg=s.bg, fg=s.muted, anchor="w").pack(anchor="w")
+        gps_acts = tk.Frame(hdr, bg=s.bg)
+        gps_acts.grid(row=0, column=2, sticky="e")
+        PicasaPillButton(gps_acts, text="批量设GPS", icon=self.assets.get_picasa_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="left", padx=2)
+        PicasaPillButton(gps_acts, text="导入GPX", icon=self.assets.get_picasa_icon("import_gpx", 14), command=lambda: self._import_gpx_for_roll(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="left", padx=2)
+        PicasaPillButton(gps_acts, text="导出GPX", icon=self.assets.get_picasa_icon("export_gpx", 14), command=lambda: self._export_gpx_for_roll(rec, frame_exif), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="left", padx=(2, 0))
 
         split = tk.PanedWindow(self.stage_host, orient="horizontal", bg="#E5E7EB", sashwidth=6, relief="flat")
         split.pack(fill="both", expand=True, padx=14, pady=(0, 10))
@@ -2806,9 +2861,9 @@ class RollEaseDesktopApp(tk.Tk):
 
         cols = ("frame", "photo", "lat", "lon", "time", "note")
         tree = ttk.Treeview(tbl_box, columns=cols, show="headings", style="RollEase.Treeview")
-        for cid, cname, cw in [("frame", "帧号", 56), ("photo", "对应成片", 130), ("lat", "纬度", 92), ("lon", "经度", 92), ("time", "拍摄时间", 120), ("note", "备注", 140)]:
+        for cid, cname, cw in [("frame", "帧号", 48), ("photo", "对应成片", 112), ("lat", "纬度", 82), ("lon", "经度", 82), ("time", "时间", 88), ("note", "备注", 100)]:
             tree.heading(cid, text=cname)
-            tree.column(cid, width=cw, anchor="center" if cid in ("frame", "lat", "lon") else "w")
+            tree.column(cid, width=cw, minwidth=44, stretch=(cid in ("photo", "note")), anchor="center" if cid in ("frame", "lat", "lon") else "w")
         vsb = PicasaScrollbar(tbl_box, command=tree.yview, width=15, parent_bg=s.surface)
         tree.configure(yscrollcommand=vsb.set)
         tree.pack(side="left", fill="both", expand=True)
@@ -2834,7 +2889,8 @@ class RollEaseDesktopApp(tk.Tk):
         map_widget = None
         map_bar = tk.Frame(map_box, bg=s.surface)
         map_bar.pack(fill="x", pady=(0, 6))
-        tk.Label(map_bar, text="内置拍摄轨迹地图（滚轮缩放 · 右键拾取坐标）", font=self._font(8, "bold"), bg=s.surface, fg="#634B45").pack(side="left")
+        map_bar.columnconfigure(0, weight=1)
+        tk.Label(map_bar, text="轨迹地图（右键拾取坐标）", font=self._font(8, "bold"), bg=s.surface, fg="#634B45", anchor="w").grid(row=0, column=0, sticky="ew", padx=(0, 6))
 
         tile_sources = {
             "osm": ("OSM", "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png"),
@@ -2851,11 +2907,13 @@ class RollEaseDesktopApp(tk.Tk):
             if map_widget is not None:
                 map_widget.set_tile_server(tile_sources[key_t][1], max_zoom=19)
 
+        tile_grp = tk.Frame(map_bar, bg=s.surface)
+        tile_grp.grid(row=0, column=1, sticky="e")
         for tk_k, (tk_lbl, _) in tile_sources.items():
             PicasaPillButton(
-                map_bar, text=tk_lbl, height=self._px(23), radius=5, font=self._font(8),
+                tile_grp, text=tk_lbl, height=self._px(23), radius=5, font=self._font(8),
                 parent_bg=s.surface, command=lambda k=tk_k: _switch_tile(k),
-            ).pack(side="right", padx=2)
+            ).pack(side="left", padx=2)
 
         try:
             import tkintermapview
@@ -2981,8 +3039,16 @@ class RollEaseDesktopApp(tk.Tk):
 
     def _render_sync_tab(self):
         s = self.skin
-        wrap = tk.Frame(self.stage_host, bg=s.bg, padx=20, pady=14)
-        wrap.pack(fill="both", expand=True)
+        sync_cv = tk.Canvas(self.stage_host, bg=s.bg, highlightthickness=0)
+        sync_sb = PicasaScrollbar(self.stage_host, command=sync_cv.yview, width=15, parent_bg=s.bg)
+        wrap = tk.Frame(sync_cv, bg=s.bg, padx=20, pady=14)
+        sync_win = sync_cv.create_window((0, 0), window=wrap, anchor="nw")
+        wrap.bind("<Configure>", lambda _e: sync_cv.configure(scrollregion=sync_cv.bbox("all")))
+        sync_cv.bind("<Configure>", lambda e: sync_cv.itemconfig(sync_win, width=e.width))
+        sync_cv.configure(yscrollcommand=sync_sb.set)
+        sync_cv.pack(side="left", fill="both", expand=True)
+        sync_sb.pack(side="right", fill="y")
+        self._bind_canvas_wheel(sync_cv)
 
         lan_outer, lan_card = make_picasa_card(wrap, s, padx=18, pady=14)
         lan_outer.pack(fill="x", pady=(0, 12))
@@ -3042,7 +3108,7 @@ class RollEaseDesktopApp(tk.Tk):
                     "1. 确保手机与电脑连接同一个 Wi-Fi 局域网\n"
                     "2. 打开手机「不胶虑 → 设置 → 局域网扫码同步」或直接用系统相机扫码\n"
                     "3. 自动合并胶卷库存、相机库、装拍记录与全部帧级 GPS 坐标\n"
-                    f"4. 动态配对 PIN：{self.lan_server.pin}（输错 5 次自动重置）"
+                    f"4. 动态配对 PIN：{self.lan_server.pin}（同一来源输错 5 次自动锁定该 IP）"
                 ),
                 font=("Microsoft YaHei UI", 9),
                 bg=s.surface_alt,
