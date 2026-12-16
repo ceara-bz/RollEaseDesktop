@@ -161,7 +161,10 @@ class RollEaseDesktopApp(tk.Tk):
         self.current_tab = "albums"
         self.selected_roll_id: str | None = None
         self.selected_frame_no: int | None = None
+        self.selected_frames: set[int] = set()
+        self._selection_anchor: int | None = None
         self.selected_photo_path: Path | None = None
+        self._full_side_collapsed: bool = False
         self.view_mode: str = "grid"  # 默认全宽白底网格 ("grid") | "split"（分栏预览）| "full"（看图/幻灯片）
         self._last_non_full_mode: str = "grid"
         self._full_dark_backdrop: bool = False
@@ -278,11 +281,21 @@ class RollEaseDesktopApp(tk.Tk):
         m_file.add_command(label="退出", command=self._on_close)
         menubar.add_cascade(label="文件(F)", menu=m_file)
 
+        m_edit = tk.Menu(menubar, tearoff=0)
+        m_edit.add_command(label="全选当前卷照片 (Ctrl+A)", command=self._select_all_current_photos)
+        m_edit.add_command(label="仅选中当前帧", command=self._clear_multi_selection)
+        m_edit.add_separator()
+        m_edit.add_command(label="星标 / 取消星标 (S)", command=self._shortcut_star_selected)
+        m_edit.add_command(label="顺时针旋转 90° (R)", command=lambda: self._shortcut_rotate_selected(90))
+        m_edit.add_command(label="逆时针旋转 90°", command=lambda: self._shortcut_rotate_selected(-90))
+        menubar.add_cascade(label="编辑(E)", menu=m_edit)
+
         m_view = tk.Menu(menubar, tearoff=0)
         m_view.add_command(label="大图平铺（默认）", command=lambda: self._set_view_mode("grid"))
         m_view.add_command(label="分栏预览", command=lambda: self._set_view_mode("split"))
         m_view.add_command(label="单图看图", command=lambda: self._set_view_mode("full"))
         m_view.add_command(label="切换暗房背景 (F11)", command=self._toggle_dark_slideshow)
+        m_view.add_command(label="展开 / 折叠看图参数栏", command=self._toggle_full_side_panel)
         m_view.add_separator()
         m_view.add_command(label="胶卷相册库", command=lambda: self._switch_tab("albums"))
         m_view.add_command(label="GPS 坐标台", command=lambda: self._switch_tab("gps"))
@@ -291,10 +304,16 @@ class RollEaseDesktopApp(tk.Tk):
         m_view.add_command(label="局域网扫码同步", command=lambda: self._switch_tab("sync"))
         menubar.add_cascade(label="视图(V)", menu=m_view)
 
+        m_folder = tk.Menu(menubar, tearoff=0)
+        m_folder.add_command(label="导入本地照片文件夹...", command=self._import_local_photo_folder)
+        m_folder.add_command(label="关联当前卷本地文件夹...", command=self._action_link_current_roll)
+        m_folder.add_command(label="编辑当前卷信息...", command=self._action_edit_current_roll_meta)
+        m_folder.add_command(label="在资源管理器中打开当前卷目录", command=self._action_open_current_folder)
+        menubar.add_cascade(label="文件夹(O)", menu=m_folder)
+
         m_photo = tk.Menu(menubar, tearoff=0)
-        m_photo.add_command(label="星标 / 取消星标 (S)", command=self._shortcut_star_selected)
-        m_photo.add_command(label="顺时针旋转 90° (R)", command=lambda: self._shortcut_rotate_selected(90))
-        m_photo.add_command(label="逆时针旋转 90°", command=lambda: self._shortcut_rotate_selected(-90))
+        m_photo.add_command(label="适应窗口 (Ctrl+0)", command=lambda: self._shortcut_zoom_canvas("fit"))
+        m_photo.add_command(label="100% 原始像素 (Ctrl+1)", command=lambda: self._shortcut_zoom_canvas("100"))
         m_photo.add_separator()
         m_photo.add_command(label="编辑本帧 GPS...", command=self._edit_selected_tray_gps)
         m_photo.add_command(label="在地图中查看 GPS", command=self._open_selected_tray_map)
@@ -309,7 +328,75 @@ class RollEaseDesktopApp(tk.Tk):
         m_tools.add_command(label="导出 Lightroom GPX...", command=self._action_export_gpx_current)
         menubar.add_cascade(label="工具(T)", menu=m_tools)
 
+        m_help = tk.Menu(menubar, tearoff=0)
+        m_help.add_command(label="快捷键速查...", command=self._show_shortcuts_help)
+        m_help.add_command(label=f"关于 RollEase Desktop ({APP_VERSION})...", command=self._show_about_dialog)
+        menubar.add_cascade(label="帮助(H)", menu=m_help)
+
         self.config(menu=menubar)
+        self.bind("<Control-a>", lambda _e: self._select_all_current_photos() if not isinstance(self.focus_get(), tk.Entry) else None)
+
+    def _action_edit_current_roll_meta(self):
+        rec = self._current_record()
+        if rec:
+            self._edit_roll_meta_dialog(rec)
+
+    def _action_open_current_folder(self):
+        rec = self._current_record()
+        if not rec:
+            return
+        d = self.store.resolve_album_dir(rec.get("albumRelPath"))
+        if d:
+            os.startfile(str(d))
+        else:
+            messagebox.showinfo("提示", "当前卷尚未关联本地冲扫成片目录。")
+
+    def _select_all_current_photos(self):
+        if self.current_tab == "albums" and hasattr(self, "_active_select_all_cb") and self._active_select_all_cb:
+            self._active_select_all_cb()
+
+    def _clear_multi_selection(self):
+        if self.selected_frame_no and self.selected_photo_path and hasattr(self, "_active_select_cb") and self._active_select_cb:
+            self.selected_frames = {self.selected_frame_no}
+            self._active_select_cb(self.selected_frame_no, self.selected_photo_path, None)
+
+    def _toggle_full_side_panel(self):
+        self._full_side_collapsed = not self._full_side_collapsed
+        ui = self._full_viewer_ui
+        if ui is None or not ui["zoom_cv"].winfo_exists():
+            return
+        side = ui.get("side_frame")
+        if side is None or not side.winfo_exists():
+            return
+        if self._full_side_collapsed:
+            side.pack_forget()
+        else:
+            side.pack(side="right", fill="y", padx=(0, 8), pady=6)
+        ui["zoom_cv"]._render(fast=False)
+
+    def _show_shortcuts_help(self):
+        messagebox.showinfo(
+            "快捷键速查",
+            "← / →：上一张 / 下一张\n"
+            "S：标星 / 取消标星\n"
+            "R：顺时针旋转 90°（仅预览，不改原图）\n"
+            "Ctrl + 点击 / Shift + 点击：多选 / 连选缩略图\n"
+            "Ctrl + A：全选当前卷照片\n"
+            "Alt + 滚轮 / Ctrl + 滚轮：平滑连续缩放（15% ~ 400%）\n"
+            "Ctrl + 0 / Ctrl + 1：适应窗口 / 100% 原始像素\n"
+            "F11：单图看图切换暗房背景\n"
+            "Esc：退出单图看图返回相册",
+        )
+
+    def _show_about_dialog(self):
+        messagebox.showinfo(
+            f"关于 RollEase Desktop {APP_VERSION}",
+            f"RollEase Desktop {APP_VERSION}（不胶虑胶片相册）\n\n"
+            "纯本地免账号胶片整理与 EXIF/GPS 归档工作台：\n"
+            "• 经典 Google Picasa 3 银白相册交互与质感\n"
+            "• 局域网 Wi-Fi 扫码与 WebDAV 双向无损合并\n"
+            "• 按文件名顺序只读预览拍摄参数，手动确认才写入 EXIF+GPS",
+        )
 
     def _rebuild_all(self):
         for w in self.winfo_children():
@@ -907,6 +994,55 @@ class RollEaseDesktopApp(tk.Tk):
                     w.bind("<Button-3>", lambda e, rec_item=r: self._show_roll_context_menu(e, rec_item))
                 _bind_row_hover("roll", r["syncId"], row, lbl, cnt_lbl, ic_lbl)
 
+        # 左侧顶部：Picasa 3 经典「快捷访问」（最近更新 / 星标精选）
+        is_quick_col = "quick" in self._collapsed_sections
+        PicasaSectionHeader(
+            inner,
+            text="快捷访问",
+            collapsed=is_quick_col,
+            on_toggle=lambda: _toggle_sec("quick"),
+            height=25,
+        ).pack(fill="x")
+        if not is_quick_col:
+            starred_total = len(self.store.get_starred_photos())
+            linked_recs = [r for r in records if r.get("albumRelPath")]
+
+            def _open_recent(_e=None):
+                self._filter_only_starred = False
+                if linked_recs:
+                    self.selected_roll_id = linked_recs[0]["syncId"]
+                self._populate_top_bar()
+                self._switch_tab("albums")
+
+            def _open_starred(_e=None):
+                self._filter_only_starred = True
+                starred_set_all = self.store.get_starred_photos()
+                for r in linked_recs:
+                    d = self.store.resolve_album_dir(r.get("albumRelPath"))
+                    if d and any(str(p.resolve()).lower() in starred_set_all for p in list_roll_photos(d)):
+                        self.selected_roll_id = r["syncId"]
+                        break
+                self._populate_top_bar()
+                self._switch_tab("albums")
+
+            for q_key, q_txt, q_cnt, q_ic, q_cb in [
+                ("quick_recent", "最近更新", f"({len(linked_recs)})", "roll_folder", _open_recent),
+                ("quick_star", "星标精选", f"({starred_total})", "exif", _open_starred),
+            ]:
+                row = tk.Frame(inner, bg=s.sidebar_bg, padx=12, pady=2, height=22, cursor="hand2")
+                row.pack(fill="x")
+                ic_q = self.assets.get_picasa_icon(q_ic, 16)
+                ic_lbl = tk.Label(row, image=ic_q, bg=s.sidebar_bg) if ic_q else None
+                if ic_lbl:
+                    ic_lbl.pack(side="left", padx=(0, 6))
+                lbl = tk.Label(row, text=q_txt, font=("Microsoft YaHei UI", 9), bg=s.sidebar_bg, fg=s.text, anchor="w")
+                lbl.pack(side="left", fill="x", expand=True)
+                cnt_lbl = tk.Label(row, text=q_cnt, font=("Microsoft YaHei UI", 8), bg=s.sidebar_bg, fg=s.muted)
+                cnt_lbl.pack(side="right")
+                for w in [w for w in (row, lbl, cnt_lbl, ic_lbl) if w is not None]:
+                    w.bind("<Button-1>", q_cb)
+                _bind_row_hover("quick", q_key, row, lbl, cnt_lbl, ic_lbl)
+
         # 左侧相片文件夹分类（胶卷相册 / 未同步相册 / 未同步信息）
         for sec_key, sec_title, sec_items, sec_ic, by_year in [
             ("matched", f"胶卷相册 ({len(matched_list)})", matched_list, "roll_folder", True),
@@ -1040,7 +1176,10 @@ class RollEaseDesktopApp(tk.Tk):
             self.slim_blue_cv.itemconfig(self.slim_blue_text_id, text="   |   ".join(bar_parts))
 
             second_line = spec_str or (specs["note"][:18] if specs["note"] else gps_txt)
-            self.tray_info_lbl.config(text=f"#{frame_no:02d} · {name_txt[:14]}\n{second_line}", fg=s.text)
+            if len(self.selected_frames) > 1:
+                self.tray_info_lbl.config(text=f"已选 {len(self.selected_frames)} 张（主帧 #{frame_no:02d}）\n{second_line}", fg=s.text)
+            else:
+                self.tray_info_lbl.config(text=f"#{frame_no:02d} · {name_txt[:14]}\n{second_line}", fg=s.text)
         else:
             self.slim_blue_cv.itemconfig(self.slim_blue_text_id, text=f"RollEase Desktop {APP_VERSION} · 单击缩略图按文件名顺序预览拍摄参数（不自动改写原图 EXIF）")
             self.tray_info_lbl.config(text="照片托盘\n单击缩略图预览", fg=s.muted)
@@ -1109,6 +1248,7 @@ class RollEaseDesktopApp(tk.Tk):
     def _render_picasa_album_wall(self):
         s = self.skin
         self._active_select_cb = None
+        self._active_select_all_cb = None
         self._active_grid_resize_cb = None
         self._active_refresh_single_cb = None
         self._active_zoom_canvas = None
@@ -1270,23 +1410,52 @@ class RollEaseDesktopApp(tk.Tk):
         card_by_fno: dict[int, tuple[Path, tk.Frame, tk.Frame, tk.Label]] = {}
         card_img_refs: dict[int, ImageTk.PhotoImage] = {}
 
-        def _select_photo(fno: int, path: Path):
+        def _apply_selection_highlights():
+            for k, cf in cell_frames.items():
+                is_sel = k in self.selected_frames
+                cf.config(highlightbackground="#009EFF" if is_sel else "#E2E5EA", highlightthickness=2 if is_sel else 1)
+
+        def _select_photo(fno: int, path: Path, event=None):
+            state_bits = getattr(event, "state", 0) if event is not None else 0
+            is_ctrl = bool(state_bits & 0x0004)
+            is_shift = bool(state_bits & 0x0001)
+            if is_shift and self._selection_anchor is not None:
+                lo_f, hi_f = sorted((self._selection_anchor, fno))
+                self.selected_frames = {idx_i for idx_i, _ in display_items if lo_f <= idx_i <= hi_f}
+            elif is_ctrl:
+                if fno in self.selected_frames and len(self.selected_frames) > 1:
+                    self.selected_frames.remove(fno)
+                else:
+                    self.selected_frames.add(fno)
+                self._selection_anchor = fno
+            else:
+                self.selected_frames = {fno}
+                self._selection_anchor = fno
+
             self.selected_frame_no = fno
             self.selected_photo_path = path
-            for k, cf in cell_frames.items():
-                # 官方 Picasa 3 constants.ui: thumbsel_color1=#009EFF 外圈 + thumbsel_color2=#FFFFFF 内白框
-                cf.config(highlightbackground="#009EFF" if k == fno else "#E2E5EA", highlightthickness=2 if k == fno else 1)
+            _apply_selection_highlights()
             fm = exif_by_frame.get(fno)
             notes = frame_map.get(fno, [])
             self._update_blue_bar_and_tray(rec, fno, path, fm, notes)
             if right_preview_host is not None and right_preview_host.winfo_exists():
                 self._render_right_preview_panel(right_preview_host, rec, photos, fno, path, fm, notes)
 
+        def _select_all():
+            self.selected_frames = {idx_i for idx_i, _ in display_items}
+            _apply_selection_highlights()
+            if self.selected_frame_no and self.selected_photo_path:
+                self._update_blue_bar_and_tray(
+                    rec, self.selected_frame_no, self.selected_photo_path,
+                    exif_by_frame.get(self.selected_frame_no), frame_map.get(self.selected_frame_no, []),
+                )
+
         self._active_select_cb = _select_photo
+        self._active_select_all_cb = _select_all
 
         def _bind_card_hover(cf: tk.Frame, fno: int, children: tuple):
             def _enter(_e):
-                if self.selected_frame_no != fno and cf.winfo_exists():
+                if fno not in self.selected_frames and cf.winfo_exists():
                     cf.config(highlightbackground="#83A7BD")
 
             def _leave(e):
@@ -1295,7 +1464,7 @@ class RollEaseDesktopApp(tk.Tk):
                 rx, ry = cf.winfo_rootx(), cf.winfo_rooty()
                 if rx <= e.x_root < rx + cf.winfo_width() and ry <= e.y_root < ry + cf.winfo_height():
                     return
-                if self.selected_frame_no != fno:
+                if fno not in self.selected_frames:
                     cf.config(highlightbackground="#E2E5EA")
 
             for w in children:
@@ -1315,9 +1484,9 @@ class RollEaseDesktopApp(tk.Tk):
 
             fm = exif_by_frame.get(idx)
             for w in (outer, inner_matte, img_lbl):
-                w.bind("<Button-1>", lambda _e, fno=idx, path=p: _select_photo(fno, path))
-                w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: (_select_photo(fno, path), self._set_view_mode("full")))
-                w.bind("<Button-3>", lambda e, fno=idx, path=p, fmeta=fm: (_select_photo(fno, path), self._show_photo_context_menu(e, rec, fno, path, fmeta)))
+                w.bind("<Button-1>", lambda e, fno=idx, path=p: _select_photo(fno, path, e))
+                w.bind("<Double-Button-1>", lambda _e, fno=idx, path=p: (_select_photo(fno, path, None), self._set_view_mode("full")))
+                w.bind("<Button-3>", lambda e, fno=idx, path=p, fmeta=fm: (_select_photo(fno, path, None), self._show_photo_context_menu(e, rec, fno, path, fmeta)))
             _bind_card_hover(outer, idx, (outer, inner_matte, img_lbl))
 
         cur_canvas_w = [0]
@@ -1636,7 +1805,9 @@ class RollEaseDesktopApp(tk.Tk):
         star_lbl.bind("<Button-1>", lambda _e: self._shortcut_star_selected())
         PicasaPillButton(btn_grp, text="↺", height=24, radius=5, width=28, font=("Microsoft YaHei UI", 9), parent_bg=bg_bar, command=lambda: self._shortcut_rotate_selected(-90)).pack(side="left", padx=1)
         PicasaPillButton(btn_grp, text="↻", height=24, radius=5, width=28, font=("Microsoft YaHei UI", 9), parent_bg=bg_bar, command=lambda: self._shortcut_rotate_selected(90)).pack(side="left", padx=1)
-        PicasaPillButton(btn_grp, text=("浅色(F11)" if is_dark else "暗房(F11)"), active=is_dark, height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=bg_bar, command=self._toggle_dark_slideshow).pack(side="left", padx=3)
+        if not is_dark:
+            PicasaPillButton(btn_grp, text="参数", height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=bg_bar, command=self._toggle_full_side_panel).pack(side="left", padx=2)
+        PicasaPillButton(btn_grp, text=("浅色(F11)" if is_dark else "暗房(F11)"), active=is_dark, height=24, radius=5, font=("Microsoft YaHei UI", 8), parent_bg=bg_bar, command=self._toggle_dark_slideshow).pack(side="left", padx=2)
         PicasaPillButton(btn_grp, text="‹", height=24, radius=5, width=28, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=bg_bar, command=lambda: self._step_selected_photo(-1)).pack(side="left", padx=1)
         PicasaPillButton(btn_grp, text="›", height=24, radius=5, width=28, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=bg_bar, command=lambda: self._step_selected_photo(1)).pack(side="left", padx=1)
 
@@ -1663,11 +1834,14 @@ class RollEaseDesktopApp(tk.Tk):
         zoom_cv.pack(fill="both", expand=True)
         self._active_zoom_canvas = zoom_cv
 
+        side_frame: tk.Frame | None = None
         side_vals: dict[str, tk.Label] = {}
         side_map_btn: PicasaPillButton | None = None
         if not is_dark:
             side = tk.Frame(body, bg="#FFFFFF", width=284, highlightbackground=s.border, highlightthickness=1, padx=12, pady=10)
-            side.pack(side="right", fill="y", padx=(0, 8), pady=6)
+            side_frame = side
+            if not self._full_side_collapsed:
+                side.pack(side="right", fill="y", padx=(0, 8), pady=6)
             side.pack_propagate(False)
             tk.Label(side, text="拍摄参数与 EXIF 预览", font=("Microsoft YaHei UI", 10, "bold"), bg="#FFFFFF", fg="#634B45").pack(anchor="w", pady=(0, 8))
 
@@ -1720,6 +1894,7 @@ class RollEaseDesktopApp(tk.Tk):
             "star_lbl": star_lbl,
             "zoom_lbl": zoom_lbl,
             "zoom_cv": zoom_cv,
+            "side_frame": side_frame,
             "side_vals": side_vals,
             "side_map_btn": side_map_btn,
             "side_map_shown": False,

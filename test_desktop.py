@@ -415,8 +415,13 @@ def test_ui_zoom_pan_and_zero_flash():
                 win.update()
             assert win._left_row_registry[0][2] is first_row
 
-            # 2. 大图平铺与分栏模式自适应就地缩放
+            # 2. 大图平铺与分栏模式自适应就地缩放 + Ctrl/Shift 多选与全选
             assert win._active_grid_resize_cb is not None
+            win._select_all_current_photos()
+            assert len(win.selected_frames) == 6
+            assert "已选 6 张" in win.tray_info_lbl.cget("text")
+            win._clear_multi_selection()
+            assert len(win.selected_frames) == 1
             win._thumb_size_var.set(100)
             win._active_grid_resize_cb(False)
 
@@ -484,6 +489,10 @@ def test_ui_zoom_pan_and_zero_flash():
             win.update()
             f_ui = win._full_viewer_ui
             assert f_ui["btn_grp"].winfo_x() + f_ui["btn_grp"].winfo_width() <= f_ui["top"].winfo_width() + 2
+            win._toggle_full_side_panel()
+            assert win._full_side_collapsed is True
+            win._toggle_full_side_panel()
+            assert win._full_side_collapsed is False
             win.withdraw()
         finally:
             win._on_close()
