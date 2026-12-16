@@ -2648,20 +2648,21 @@ class RollEaseDesktopApp(tk.Tk):
 
         base_row = tk.Frame(ctrl_inner, bg=s.surface)
         base_row.pack(fill="x", pady=(0, 6))
+        base_row.columnconfigure(0, weight=1)
         brgb = self._darkroom_params.base_rgb
         base_lbl = tk.Label(
             base_row,
-            text=(f"片基 RGB: ({int(brgb[0])}, {int(brgb[1])}, {int(brgb[2])})" if brgb else "片基：自动估算（可点吸管手动采样）"),
+            text=(f"片基 RGB ({int(brgb[0])},{int(brgb[1])},{int(brgb[2])})" if brgb else "片基：自动估算"),
             font=self._font(8), bg=s.surface, fg=s.muted, anchor="w",
         )
-        base_lbl.pack(side="left", fill="x", expand=True)
+        base_lbl.grid(row=0, column=0, sticky="ew", padx=(0, 6))
 
         def _reset_base():
             self._darkroom_params.base_rgb = None
-            base_lbl.config(text="片基：自动估算（可点吸管手动采样）")
+            base_lbl.config(text="片基：自动估算")
             _schedule_preview()
 
-        PicasaPillButton(base_row, text="自动", height=self._px(22), radius=4, font=self._font(8), parent_bg=s.surface, command=_reset_base).pack(side="right")
+        PicasaPillButton(base_row, text="自动", height=self._px(22), radius=4, font=self._font(8), parent_bg=s.surface, command=_reset_base).grid(row=0, column=1, sticky="e")
 
         # 一键风格预设
         tk.Label(ctrl_inner, text="2. 胶片风格预设", font=self._font(9, "bold"), bg=s.surface, fg="#634B45").pack(anchor="w", pady=(6, 4))
