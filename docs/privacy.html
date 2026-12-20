@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — RollEase (不胶虑)</title>
+  <style>
+    :root {
+      --bg: #F7F7F5;
+      --surface: #FFFFFF;
+      --text: #1F1F1D;
+      --muted: #666660;
+      --border: #E5E5DF;
+      --accent: #726041;
+      --accent-soft: #F3EFE8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141413;
+        --surface: #1D1D1B;
+        --text: #F2F2EE;
+        --muted: #A3A39B;
+        --border: #2E2E2A;
+        --accent: #D6B98C;
+        --accent-soft: #2A251D;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 36px 20px 64px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 26px;
+      letter-spacing: -0.3px;
+    }
+    .brand span {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .lang-switch {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 4px;
+    }
+    .lang-switch button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .lang-switch button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    main {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 28px 34px;
+    }
+    .badge {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin-bottom: 14px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 26px 0 10px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    h2:first-of-type { margin-top: 8px; }
+    p { margin: 8px 0 12px; color: var(--text); }
+    ul { margin: 6px 0 14px; padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    .note {
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      margin: 14px 0;
+    }
+    footer {
+      text-align: center;
+      margin-top: 28px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .hidden { display: none; }
+    @media (max-width: 520px) {
+      main { padding: 20px 18px 26px; }
+      .brand h1 { font-size: 22px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <p style="margin:0 0 12px;font-size:13px"><a href="index.html" style="color:var(--accent);text-decoration:none">← 返回不胶虑首页 / Back to home</a></p>
+    <header>
+      <div class="brand">
+        <h1>RollEase · 不胶虑</h1>
+        <span>Privacy Policy / 隐私政策</span>
+      </div>
+      <div class="lang-switch" role="tablist" aria-label="Language">
+        <button id="btn-en" class="active" onclick="setLang('en')">English</button>
+        <button id="btn-zh" onclick="setLang('zh')">简体中文</button>
+      </div>
+    </header>
+
+    <!-- ENGLISH VERSION -->
+    <main id="content-en">
+      <div class="badge">Effective Date: December 14, 2026</div>
+      <p>
+        Thank you for using <strong>RollEase</strong> (Chinese name: <strong>不胶虑</strong>), an offline-first film stock inventory and analog shooting tracker. Your privacy matters to us. This Privacy Policy explains what information the app accesses, how it is used, and how your data stays under your control.
+      </p>
+
+      <div class="note">
+        <strong>Short Summary:</strong> RollEase does not require an account, does not run analytics or tracking SDKs, does not sell your data, and stores all your film inventory and shooting logs locally on your device.
+      </div>
+
+      <h2>1. Data Stored Locally on Your Device</h2>
+      <p>All core data you enter in RollEase is stored strictly on your local device (using Android Room / SQLite and local preferences), including:</p>
+      <ul>
+        <li>Film stock entries (film names, formats, storage locations, expiry dates, notes, purchase prices, and optional custom cover photos).</li>
+        <li>Camera gear list and shooting / lab-developing records (frame counts, mid-roll camera swaps, push/pull notes, lab names, developing costs, and optional per-frame GPS coordinates when enabled).</li>
+        <li>App preferences (reminder threshold, theme mode, language setting, favorite films).</li>
+      </ul>
+      <p>We do <strong>not</strong> operate any central server to collect, view, or store your inventory or shooting history.</p>
+
+      <h2>2. Optional Network Features</h2>
+      <p>RollEase works completely offline. Network access (<code>INTERNET</code> permission) is only used when you explicitly trigger one of the following optional features:</p>
+      <ul>
+        <li>
+          <strong>In-App Feedback &amp; Film Requests:</strong> When you voluntarily tap Submit in <em>Settings → Report a Bug / Suggestion</em>, the text you enter (feedback category, message, requested film name/ISO, optional contact info) together with basic technical diagnostics (app version, device manufacturer/model, and Android OS version) is transmitted over HTTPS via <strong>Web3Forms</strong> (<code>api.web3forms.com</code>) solely so the developer can read and address your feedback. Your film inventory and shooting records are never included.
+        </li>
+        <li>
+          <strong>User-Configured WebDAV Cloud Sync:</strong> If you choose to configure your own third-party WebDAV server (such as a personal NAS, Nextcloud, or Jianguoyun), your backup JSON file is uploaded directly from your device to the WebDAV URL you entered. Your WebDAV credentials are stored locally on your device and are never sent to the developer.
+        </li>
+      </ul>
+
+      <h2>3. Device Permissions</h2>
+      <ul>
+        <li><strong>Location / GPS (<code>ACCESS_FINE_LOCATION</code>, <code>ACCESS_COARSE_LOCATION</code> — Optional, Off by Default):</strong> Used strictly on-device only when you explicitly enable <em>"Record GPS on Frame Advance"</em> in Settings. When enabled, advancing a frame (+1) records a single foreground WGS-84 latitude/longitude coordinate alongside the frame timestamp so you can export ExifTool CSV or Lightroom GPX files for your scanned film. RollEase <strong>never</strong> requests background location permission (<code>ACCESS_BACKGROUND_LOCATION</code>) and never sends coordinates to the developer. Note: if you choose to sync via your own WebDAV server or export JSON/CSV/GPX files, those exported files contain the exact GPS coordinates you recorded.</li>
+        <li><strong>Camera (<code>CAMERA</code>):</strong> Used strictly on-device for real-time exposure metering (Camera2 metadata only) and offline ML Kit OCR film-box scanning. No photos or videos are saved or uploaded.</li>
+        <li><strong>Notifications (<code>POST_NOTIFICATIONS</code>):</strong> Used solely to deliver local on-device reminders when your film rolls are expiring soon or have expired. You can disable this anytime in Settings or Android system settings.</li>
+        <li><strong>System Photo Picker &amp; File Access (SAF):</strong> Used only when you manually select a custom cover image, export/import a local JSON backup, export EXIF CSV/GPX files, or save a shooting summary poster to your device gallery. RollEase does not scan or access your media library in the background.</li>
+      </ul>
+
+      <h2>4. Third-Party Services &amp; In-App Purchases</h2>
+      <p>
+        RollEase contains <strong>no third-party advertising SDKs</strong> and <strong>no third-party analytics SDKs</strong>. Optional one-time Pro theme purchases (<code>pro_lifetime</code>) are processed securely through Google Play Billing; the developer never receives your payment card details. Only optional bug feedback uses Web3Forms as a mail-forwarding relay.
+      </p>
+
+      <h2>5. Data Retention &amp; Deletion</h2>
+      <p>
+        Because your data lives locally on your device, you have full control over it at all times. You can edit or delete any record inside the app, export your data as a standard JSON file, or permanently erase all app data by clearing app storage or uninstalling RollEase. If you previously submitted feedback containing contact information and wish to have that email deleted, please contact us below.
+      </p>
+
+      <h2>6. Children's Privacy</h2>
+      <p>
+        RollEase is a general photography utility and is not directed to children under the age of 13. We do not knowingly collect personal information from children.
+      </p>
+
+      <h2>7. Changes to This Policy &amp; Contact</h2>
+      <p>
+        We may update this Privacy Policy from time to time to reflect app improvements or legal requirements. The latest version will always be published on this page with an updated effective date.
+      </p>
+      <p>
+        If you have any questions about this Privacy Policy, please reach out via the in-app <em>Settings → Feedback</em> form or via the developer contact email listed on the RollEase Google Play Store page.
+      </p>
+    
+</main>
+
+    <!-- SIMPLIFIED CHINESE VERSION -->
+    <main id="content-zh" class="hidden">
+      <div class="badge">生效日期：2026 年 12 月 14 日</div>
+      <p>
+        感谢您使用<strong>不胶虑（RollEase）</strong>——一款纯本地优先的胶卷库存与拍摄追踪工具。我们高度重视您的隐私，本隐私政策清晰说明应用如何使用权限与保护您的数据。
+      </p>
+
+      <div class="note">
+        <strong>核心承诺：</strong>不胶虑无需注册登录、不集成任何第三方统计或追踪 SDK、不出售您的数据，您的全部胶卷库存与拍摄记录均仅保存在您自己的手机本地。
+      </div>
+
+      <h2>一、本地存储的数据</h2>
+      <p>您在应用内录入的全部核心数据均保存在本机私有存储空间（Android Room / SQLite 及本地偏好设置）中，包括：</p>
+      <ul>
+        <li>胶卷库存信息（型号、画幅、存放位置、有效期、备注、购入单价及可选的自定义封面图）。</li>
+        <li>我的相机库、在拍计数、半卷换机记录、迫冲笔记、送冲记录、历史成片记录，以及用户主动开启后按帧记录的 GPS 经纬度坐标。</li>
+        <li>应用偏好设置（临期提醒天数、深色/浅色主题、应用语言、收藏胶卷等）。</li>
+      </ul>
+      <p>开发者<strong>不运营</strong>任何中心服务器，也无法访问、查看或收集您的胶卷库存与拍摄历史。</p>
+
+      <h2>二、可选的网络功能</h2>
+      <p>不胶虑所有核心功能均可完全离线使用。仅在您主动触发以下两项可选功能时，应用才会使用网络权限（<code>INTERNET</code>）：</p>
+      <ul>
+        <li>
+          <strong>应用内问题反馈与申请加卷：</strong>仅当您在「设置 → 问题与 Bug 反馈」中主动点击提交时，您填写的反馈内容、申请添加的胶片名称与 ISO、可选联系方式，以及用于排查问题的基础技术信息（应用版本号、手机型号与 Android 系统版本），会通过 HTTPS 经由 <strong>Web3Forms</strong>（<code>api.web3forms.com</code>）转发给开发者。提交过程绝不会附带您的任何胶卷库存或拍摄记录。
+        </li>
+        <li>
+          <strong>用户自配置的 WebDAV 云同步：</strong>若您主动填写了自己的 WebDAV 服务器地址（如个人 NAS、Nextcloud 或坚果云），备份文件仅在您的手机与您指定的 WebDAV 服务器之间直连传输。您的账号密码仅保存在本机，不会上传给开发者。
+        </li>
+      </ul>
+
+      <h2>三、设备权限说明</h2>
+      <ul>
+        <li><strong>位置 / GPS 权限（<code>ACCESS_FINE_LOCATION</code>、<code>ACCESS_COARSE_LOCATION</code>，可选且默认关闭）：</strong>仅当您在「设置」中主动开启「计数时记录 GPS 位置」后，于前台过片（+1 张）瞬间获取一次 WGS-84 经纬度坐标并保存在本机，用于后续导出 ExifTool CSV 或 Lightroom GPX 文件以写入底片 EXIF。本应用<strong>绝不申请后台定位权限</strong>（<code>ACCESS_BACKGROUND_LOCATION</code>），也不会向开发者上传您的位置。请注意：若您主动使用自配置 WebDAV 同步或导出 JSON / CSV / GPX 文件，导出文件将包含您记录的精确经纬度位置，请妥善保管。</li>
+        <li><strong>相机权限（<code>CAMERA</code>）：</strong>仅用于端侧实时测光表与离线 ML Kit 胶卷盒 OCR 识别，不拍摄、保存或上传任何照片/视频。</li>
+        <li><strong>系统通知权限（<code>POST_NOTIFICATIONS</code>）：</strong>仅用于在本机后台定时检测胶卷临期或过期状态并发送本地提醒，您可随时在应用设置或手机系统设置中关闭。</li>
+        <li><strong>系统相册选择与文件存取（SAF）：</strong>仅在您主动选择自定义胶卷封面、导出/恢复本地 JSON 备份、导出 EXIF CSV / GPX 文件或将拍摄总结长图保存至相册时按需调用，应用不会在后台读取您的相册或文件。</li>
+      </ul>
+
+      <h2>四、第三方服务与内购说明</h2>
+      <p>
+        不胶虑（RollEase）<strong>不接入任何第三方广告 SDK 与第三方统计追踪 SDK</strong>。应用内可选的一次性高级皮肤买断（<code>pro_lifetime</code>）由 Google Play 官方结算系统安全处理，开发者不接触您的支付信息。仅在您主动提交问题反馈时使用 Web3Forms 作为邮件转发通道。
+      </p>
+
+      <h2>五、数据留存与删除</h2>
+      <p>
+        由于全部业务数据均保存在您的设备本地，您始终拥有完全控制权。您可随时在应用内编辑、删除记录，或通过本地 JSON 备份导出数据；清除应用存储或卸载不胶虑即可永久删除本机全部数据。若您此前在反馈中留过联系方式并希望删除对应邮件，可通过下方方式联系我们处理。
+      </p>
+
+      <h2>六、儿童隐私</h2>
+      <p>
+        不胶虑为通用摄影工具应用，不面向 13 周岁以下儿童设计，也不会有意收集儿童的个人信息。
+      </p>
+
+      <h2>七、政策更新与联系我们</h2>
+      <p>
+        我们可能会随功能迭代或法规要求适时更新本隐私政策，最新版本将始终公布于本页面并标注生效日期。
+      </p>
+      <p>
+        如对本隐私政策有任何疑问，您可通过应用内「设置 → 问题与 Bug 反馈」联系我们，或发送邮件至 Google Play 商店页面公示的开发者联系邮箱。
+      </p>
+</main>
+
+    <footer>
+      &copy; 2026 RollEase (不胶虑). All rights reserved.
+    </footer>
+  </div>
+
+  <script>
+    function setLang(lang) {
+      document.getElementById('content-en').classList.toggle('hidden', lang !== 'en');
+      document.getElementById('content-zh').classList.toggle('hidden', lang !== 'zh');
+      document.getElementById('btn-en').classList.toggle('active', lang === 'en');
+      document.getElementById('btn-zh').classList.toggle('active', lang === 'zh');
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    }
+    if ((navigator.language || '').toLowerCase().startsWith('zh')) {
+      setLang('zh');
+    }
+  </script>
+</body>
+</html>

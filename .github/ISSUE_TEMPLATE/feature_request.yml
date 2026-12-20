@@ -1,0 +1,21 @@
+name: 功能建议 / 申请加卷
+description: 提一个新功能、改进建议，或请求补充胶卷目录
+title: "[建议] "
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你的建议
+      description: 想解决什么问题？希望是什么效果？
+    validations:
+      required: true
+  - type: input
+    id: film
+    attributes:
+      label: 如果申请加卷：胶片名称与 ISO
+      placeholder: 例如 Kodak Gold 200
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本（可选）
+      placeholder: 例如 V0.8.2

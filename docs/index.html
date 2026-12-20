@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>不胶虑 RollEase · 胶卷库存与拍摄记录</title>
+  <meta name="description" content="不胶虑 (RollEase) 是一款离线优先的胶卷库存与胶片拍摄记录 Android 应用：库存、装填、开拍、冲扫记录、临期提醒。" />
+  <style>
+    :root {
+      --bg: #F7F7F5;
+      --surface: #FFFFFF;
+      --text: #1F1F1D;
+      --muted: #666660;
+      --border: #E5E5DF;
+      --accent: #726041;
+      --accent-soft: #F3EFE8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141413;
+        --surface: #1D1D1B;
+        --text: #F2F2EE;
+        --muted: #A3A39B;
+        --border: #2E2E2A;
+        --accent: #D6B98C;
+        --accent-soft: #2A251D;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 56px; }
+    .hero { display: flex; gap: 32px; align-items: center; flex-wrap: wrap; }
+    .hero img { width: 190px; height: auto; border-radius: 28px; box-shadow: 0 18px 40px rgba(0,0,0,.18); }
+    .hero .text { flex: 1; min-width: 260px; }
+    h1 { font-size: 34px; margin: 0 0 4px; letter-spacing: .01em; }
+    h1 small { font-size: 18px; font-weight: 500; color: var(--muted); }
+    .tagline { color: var(--accent); font-weight: 600; margin: 0 0 12px; }
+    .lead { color: var(--muted); margin: 0 0 20px; }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-block; padding: 10px 18px; border-radius: 10px;
+      border: 1px solid var(--border); color: var(--text); text-decoration: none;
+      background: var(--surface); font-weight: 600; font-size: 14px;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+    h2 { font-size: 20px; margin: 44px 0 14px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+    .card h3 { margin: 0 0 4px; font-size: 15px; }
+    .card p { margin: 0; color: var(--muted); font-size: 13px; }
+    ul { color: var(--muted); padding-left: 20px; }
+    footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+    a.inline { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <img src="assets/cover.png" alt="不胶虑 App 封面" />
+      <div class="text">
+        <h1>不胶虑 <small>RollEase</small></h1>
+        <p class="tagline">胶卷库存 · 装填开拍 · 冲扫记录</p>
+        <p class="lead">
+          一款离线优先的胶片摄影工具：把胶卷库存按种类管好、过期时间心里有数，
+          装填、开拍、回卷一路留下记录。数据只存在你自己的设备上。
+        </p>
+        <div class="links">
+          <a class="btn primary" href="privacy.html">隐私政策 / Privacy Policy</a>
+          <a class="btn" href="https://github.com/ceara-bz/RollEase/issues" target="_blank" rel="noopener">GitHub 反馈</a>
+          <a class="btn" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">桌面端</a>
+        </div>
+      </div>
+    </section>
+
+    <h2>主要功能</h2>
+    <div class="cards">
+      <div class="card">
+        <h3>胶片库存</h3>
+        <p>按胶卷种类合并显示，剩余卷数与最近过期倒计时一目了然；支持列表 / 网格与临期自动提醒。</p>
+      </div>
+      <div class="card">
+        <h3>装填 · 开拍 · 回卷</h3>
+        <p>从库存装填胶片到相机，逐卷记录相机、日期与张数；拍完回卷，一键归档。</p>
+      </div>
+      <div class="card">
+        <h3>冲扫与记录</h3>
+        <p>送冲、收片、费用与拍摄海报统计；支持按时间筛选、分享长图。</p>
+      </div>
+      <div class="card">
+        <h3>离线优先</h3>
+        <p>无需注册账号，不接广告 / 统计 SDK；可选 WebDAV 与局域网同步，数据由你掌控。</p>
+      </div>
+    </div>
+
+    <h2>隐私与数据</h2>
+    <p class="lead">
+      不胶虑不要求账号，主要数据都保存在本机；只有当你主动提交反馈时才会发送反馈内容。
+      完整说明见 <a class="inline" href="privacy.html">隐私政策</a>（中 / English）。
+    </p>
+
+    <h2>反馈与支持</h2>
+    <p class="lead">
+      App 内「设置 → 问题与 Bug 反馈」可直接提交，也可以到
+      <a class="inline" href="https://github.com/ceara-bz/RollEase/issues" target="_blank" rel="noopener">GitHub Issues</a>
+      反馈问题或建议（可附图）。桌面端源码在
+      <a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">RollEaseDesktop</a>。
+    </p>
+
+    <footer>
+      不胶虑 RollEase · 与任何相机、胶卷或软件厂商均无关联；文中出现的产品名仅用于说明兼容性。
+    </footer>
+  </div>
+</body>
+</html>

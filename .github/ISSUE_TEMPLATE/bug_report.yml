@@ -1,0 +1,30 @@
+name: Bug 反馈
+description: 报告不胶虑 App 中遇到的问题
+title: "[Bug] "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 发生了什么？在哪个页面、点了什么按钮？
+      placeholder: 打开库存 → 点击某卷 → ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      placeholder: 例如 V0.8.2
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: 例如 Pixel 8 / Android 14
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或补充
+      description: 可直接把截图拖进来。
+  - type: markdown
+    attributes:
+      value: "请不要在 Issue 里填写隐私信息（如具体位置、支付信息）。"

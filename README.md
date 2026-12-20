@@ -4,6 +4,10 @@
 
 使用 **Python 3.11 + Tkinter** 构建，数据保存在本地 SQLite 数据库，支持局域网扫码同步与 WebDAV 同步。
 
+- 官网 / 下载：https://ceara-bz.github.io/RollEaseDesktop/
+- 隐私政策：https://ceara-bz.github.io/RollEaseDesktop/privacy.html
+- 反馈（GitHub Issues）：https://github.com/ceara-bz/RollEaseDesktop/issues
+
 > 本项目为个人摄影工具，与任何相机、胶卷或软件厂商无关联；文中出现的产品名仅用于说明兼容性。
 
 ## 功能
