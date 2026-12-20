@@ -10,6 +10,13 @@
 
 > 本项目为个人摄影工具，与任何相机、胶卷或软件厂商无关联；文中出现的产品名仅用于说明兼容性。
 
+## 下载
+
+- **最新版 v0.3.3**：[GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
+  - 直接下载：[RollEaseDesktop_v0.3.3_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.3/RollEaseDesktop_v0.3.3_win64.exe)
+- 单文件 exe，免安装，双击运行；数据库会生成在 exe 同目录的 `rollease_desktop.db`。
+- 版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 功能
 
 - **胶卷库存与拍摄记录**：管理胶卷批次、相机、在拍/拍完/冲扫记录；按年份分组的胶卷文件夹视图，支持搜索、筛选、缩略图浏览。
@@ -65,6 +72,10 @@ RollEaseDesktop/
 ├── requirements.txt
 ├── test_desktop.py         # 自动化回归测试
 ├── assets/classic/         # 界面图标（自制 PNG）
+├── assets/app.ico          # exe 图标
+├── docs/                   # GitHub Pages：官网首页 + 隐私政策
+├── .github/                # CI 与 Issue 模板
+├── CHANGELOG.md
 └── 启动_不胶虑桌面端.bat   # Windows 一键启动脚本
 ```
 
@@ -86,6 +97,13 @@ RollEaseDesktop/
 ```
 
 产物在 `dist\RollEaseDesktop.exe`。单文件 exe 首次启动需解包，稍慢；数据库与设置保存在 **exe 同目录**的 `rollease_desktop.db`（不是临时目录），因此请把 exe 放到一个可写目录运行。
+
+## 相关链接
+
+- 官网：https://ceara-bz.github.io/RollEaseDesktop/
+- 隐私政策：https://ceara-bz.github.io/RollEaseDesktop/privacy.html
+- 反馈 / Issue：https://github.com/ceara-bz/RollEaseDesktop/issues
+- 发布页：https://github.com/ceara-bz/RollEaseDesktop/releases
 
 ## 许可
 
