@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -26,7 +27,9 @@ from version import APP_VERSION
 
 SYNC_FORMAT_VERSION = 4
 
-BASE_DIR = Path(__file__).resolve().parent
+# 源码运行时数据放脚本目录；PyInstaller 打包后 __file__ 在临时解包目录，
+# 必须把数据库放在 exe 同目录，否则退出后数据丢失。
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "rollease_desktop.db"
 _LOCAL_ICON_DIR = BASE_DIR / "assets" / "icons"
 _SIBLING_ICON_DIR = BASE_DIR.parent / "FilmStock" / "app" / "src" / "main" / "res" / "drawable-nodpi"

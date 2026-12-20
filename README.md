@@ -72,6 +72,17 @@ RollEaseDesktop/
 
 覆盖：Sync v4 + GPS/EXIF 写回校验、局域网同步并发与 PIN 锁定、皮肤、手机记录与本地文件夹绑定、GPS 工作台与 GPX 导入、暗房引擎、UI 缩放/平移等。
 
+## 打包 Windows exe
+
+```powershell
+.venv\Scripts\pip install pyinstaller
+.venv\Scripts\pyinstaller --noconfirm --clean --windowed --onefile ^
+  --name RollEaseDesktop --icon assets\app.ico ^
+  --add-data "assets;assets" --collect-all tkintermapview app.py
+```
+
+产物在 `dist\RollEaseDesktop.exe`。单文件 exe 首次启动需解包，稍慢；数据库与设置保存在 **exe 同目录**的 `rollease_desktop.db`（不是临时目录），因此请把 exe 放到一个可写目录运行。
+
 ## 许可
 
 [MIT License](LICENSE)
