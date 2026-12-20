@@ -2,6 +2,10 @@
 
 更早记录与完整源码提交历史见 [Releases](https://github.com/ceara-bz/RollEaseDesktop/releases) 与 `git log`。
 
+## 未发布（待定版本号）
+
+- 「关于」弹窗：新增可点击的 GitHub / 反馈链接，以及「检查更新」→ 读取 GitHub 最新 Release，显示版本号 + 更新日期（失败时提示）
+
 ## v0.3.3 — 2026-12-20
 
 - **公开仓库准备**：去除品牌/设计流派命名（Picasa → Classic），补充 README、MIT LICENSE、Issue 模板、GitHub Pages 官网与隐私政策

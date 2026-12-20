@@ -16,7 +16,9 @@ import os
 import queue
 import re
 import subprocess
+import threading
 import tkinter as tk
+import urllib.request
 import webbrowser
 from collections import OrderedDict
 from pathlib import Path
@@ -441,14 +443,75 @@ class RollEaseDesktopApp(tk.Tk):
         )
 
     def _show_about_dialog(self):
-        messagebox.showinfo(
-            f"关于 RollEase Desktop {APP_VERSION}",
-            f"RollEase Desktop {APP_VERSION}（不胶虑胶片相册）\n\n"
-            "纯本地免账号胶片整理与 EXIF/GPS 归档工作台：\n"
-            "• 经典 经典银白相册交互与质感\n"
-            "• 局域网 Wi-Fi 扫码与 WebDAV 双向无损合并\n"
-            "• 按文件名顺序只读预览拍摄参数，手动确认才写入 EXIF+GPS",
-        )
+        s = self.skin
+        dlg = tk.Toplevel(self)
+        dlg.title(f"关于 RollEase Desktop {APP_VERSION}")
+        dlg.configure(bg=s.bg)
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+        apply_windows_glass(dlg)
+
+        outer, card = make_classic_card(dlg, s, padx=20, pady=16)
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+
+        tk.Label(card, text="不胶虑 · 桌面端", font=self._font(15, "bold"), bg=s.surface, fg=s.text).pack(anchor="w")
+        tk.Label(card, text=f"RollEase Desktop {APP_VERSION}", font=self._font(10), bg=s.surface, fg=s.text).pack(anchor="w", pady=(2, 0))
+        tk.Label(card, text="纯本地免账号胶片整理与 EXIF/GPS 归档工作台", font=self._font(9),
+                 bg=s.surface, fg=s.muted).pack(anchor="w", pady=(8, 0))
+
+        def add_link(text: str, url: str):
+            lbl = tk.Label(card, text=text, font=self._font(9), bg=s.surface, fg=s.accent, cursor="hand2")
+            lbl.pack(anchor="w", pady=(7, 0))
+            lbl.bind("<Button-1>", lambda _e: webbrowser.open(url))
+            return lbl
+
+        add_link("GitHub：github.com/ceara-bz/RollEaseDesktop", "https://github.com/ceara-bz/RollEaseDesktop")
+        add_link("反馈与问题：github.com/ceara-bz/RollEaseDesktop/issues",
+                 "https://github.com/ceara-bz/RollEaseDesktop/issues")
+
+        update_lbl = tk.Label(card, text="", font=self._font(9), bg=s.surface, fg=s.muted)
+        update_lbl.pack(anchor="w", pady=(12, 0))
+
+        def _ui(fn):
+            try:
+                dlg.after(0, fn)
+            except Exception:
+                pass
+
+        def _fetch_latest():
+            try:
+                req = urllib.request.Request(
+                    "https://api.github.com/repos/ceara-bz/RollEaseDesktop/releases/latest",
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "RollEaseDesktop"},
+                )
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+                tag = (data.get("tag_name") or "").strip()
+                date_s = (data.get("published_at") or "")[:10]
+                if not tag:
+                    raise ValueError("no tag_name")
+                latest = tag.lstrip("Vv")
+                cur = APP_VERSION.lstrip("Vv")
+                suffix = " · 已是最新版本" if latest == cur else " · 有新版本，可点上方 GitHub 或到 Release 下载"
+                text = f"GitHub 最新版本 {tag} · 更新日期 {date_s}{suffix}"
+                _ui(lambda: update_lbl.config(text=text) if dlg.winfo_exists() else None)
+            except Exception:
+                _ui(lambda: update_lbl.config(text="检查更新失败（网络或 GitHub API 受限，可点上方 GitHub 地址查看）")
+                    if dlg.winfo_exists() else None)
+
+        def check_update():
+            update_lbl.config(text="正在检查 GitHub 最新版本…")
+            threading.Thread(target=_fetch_latest, daemon=True).start()
+
+        row = tk.Frame(card, bg=s.surface)
+        row.pack(fill="x", pady=(14, 0))
+        ClassicPillButton(row, text="检查更新", height=30, radius=7, font=self._font(9, "bold"),
+                          parent_bg=s.surface, command=check_update).pack(side="left")
+        ClassicPillButton(row, text="关闭", height=30, radius=7, font=self._font(9),
+                          parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+
+        check_update()
 
     def _rebuild_all(self):
         for w in self.winfo_children():
