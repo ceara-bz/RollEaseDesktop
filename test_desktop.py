@@ -192,7 +192,7 @@ def test_desktop_skins():
     from sync_store import APP_VERSION, classify_roll_bucket, extract_frame_shooting_specs
     assert APP_VERSION == VER_SINGLE and re.match(r"^V\d+\.\d+\.\d+$", APP_VERSION), APP_VERSION
     assert len(DESKTOP_SKINS) == 1
-    assert "picasa_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["picasa_classic"].is_dark
+    assert "classic_classic" in DESKTOP_SKINS and not DESKTOP_SKINS["classic_classic"].is_dark
     assert classify_roll_bucket({"syncId": "local-abc", "albumRelPath": "E:/a"}) == "unsynced_album"
     assert classify_roll_bucket({"syncId": "phone-1", "albumRelPath": None}) == "unsynced_info"
     assert classify_roll_bucket({"syncId": "phone-1", "albumRelPath": "E:/a"}) == "matched"
@@ -376,8 +376,8 @@ def test_review_v017_contracts():
             ).fetchone()
             assert migrated_row is not None and int(migrated_row["updatedAtMillis"]) > 0, dict(migrated_row)
 
-            # V0.1.8: 官方 Picasa 3 颜色常量断言
-            p_skin = DESKTOP_SKINS["picasa_classic"]
+            # V0.1.8: 官方 经典 颜色常量断言
+            p_skin = DESKTOP_SKINS["classic_classic"]
             assert p_skin.bg == "#FFFFFF" and p_skin.sidebar_bg == "#F3F3F3"
             assert p_skin.accent == "#25648B" and p_skin.accent_soft == "#83A7BD"
 
@@ -612,4 +612,4 @@ if __name__ == "__main__":
     test_review_v017_contracts()
     test_film_darkroom_engine()
     test_ui_zoom_pan_and_zero_flash()
-    print("RollEaseDesktop tests: ALL 8 SUITES (PICASA LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, ZERO-FLASH PS ZOOM UI) PASSED")
+    print("RollEaseDesktop tests: ALL 8 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, ZERO-FLASH PS ZOOM UI) PASSED")

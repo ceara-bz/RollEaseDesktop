@@ -373,7 +373,7 @@ class DesktopStore:
 
     def import_local_photo_folders(self, root_dir: Path) -> tuple[int, int]:
         """
-        Picasa 风格本地成片文件夹导入：
+        Classic 风格本地成片文件夹导入：
         - 若所选目录本身直接包含照片，则导入该目录为 1 卷相册；
         - 若所选目录是总目录，则自动扫描其下最多 2 层包含照片的子文件夹，一次性全部导入左侧胶卷树！
         返回 (新增或更新的卷数, 总照片张数)。

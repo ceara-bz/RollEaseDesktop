@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-RollEase Desktop — 纯正 Google Picasa 3 经典圆润银白拟物控件引擎（V0.1.0）。
-提供与 Picasa 3 1:1 对应的圆润银白渐变压纹控件：
-  - PicasaPillButton   : 圆角 5px 银白渐变微立体按钮（支持图标 + 文字、悬停天蓝柔光）
-  - PicasaSectionHeader: 左侧目录树圆润金属银分组标题栏（圆角 6px、上亮下暗柔和渐变）
-  - PicasaZoomSlider   : Picasa 标志性沉孔圆槽 + 立体圆形银珠缩放滑块
-  - make_picasa_card   : 经典柔和 1px 灰边 + 顶缘微高光白色卡片容器
+RollEase Desktop — 纯正 经典圆润银白拟物控件引擎（V0.1.0）。
+提供与 经典 1:1 对应的圆润银白渐变压纹控件：
+  - ClassicPillButton   : 圆角 5px 银白渐变微立体按钮（支持图标 + 文字、悬停天蓝柔光）
+  - ClassicSectionHeader: 左侧目录树圆润金属银分组标题栏（圆角 6px、上亮下暗柔和渐变）
+  - ClassicZoomSlider   : Classic 标志性沉孔圆槽 + 立体圆形银珠缩放滑块
+  - make_classic_card   : 经典柔和 1px 灰边 + 顶缘微高光白色卡片容器
 """
 from __future__ import annotations
 
@@ -33,18 +33,18 @@ class DesktopSkin:
     specular: str        # 顶缘纯白高光 (#FFFFFF)
     text: str            # 主深灰文字 (#22262C)
     muted: str           # 次级说明灰 (#646C78)
-    accent: str          # Picasa 天蓝强调 (#4A89DC)
+    accent: str          # Classic 天蓝强调 (#4A89DC)
     accent_text: str     # 强调字色 (#FFFFFF)
     accent_soft: str     # 选中态浅天蓝 (#DCEAF9)
     led: str             # 状态绿 (#37A854)
 
 
-PICASA_SKIN = DesktopSkin(
-    id="picasa_classic",
-    title="Picasa 3 · 经典银白相册",
+CLASSIC_SKIN = DesktopSkin(
+    id="classic_classic",
+    title="经典 · 经典银白相册",
     is_dark=False,
-    bg="#FFFFFF",               # 官方 Picasa3 实机库画布纯白底
-    sidebar_bg="#F3F3F3",       # 官方 Picasa3 constants.ui: alist_bgcolor=0xFFF3F3F3
+    bg="#FFFFFF",               # 官方 经典 实机库画布纯白底
+    sidebar_bg="#F3F3F3",       # 官方 经典 constants.ui: alist_bgcolor=0xFFF3F3F3
     chrome_bg="#ECEEEF",
     surface="#FFFFFF",
     surface_alt="#F4F5F7",
@@ -52,14 +52,14 @@ PICASA_SKIN = DesktopSkin(
     specular="#FFFFFF",
     text="#22262C",
     muted="#646C78",
-    accent="#25648B",           # 官方 Picasa3 constants.ui: alist_selcolor_win=0xFF25648B
+    accent="#25648B",           # 官方 经典 constants.ui: alist_selcolor_win=0xFF25648B
     accent_text="#FFFFFF",
-    accent_soft="#83A7BD",      # 官方 Picasa3 constants.ui: alist_hicolor_win=0xFF83A7BD
+    accent_soft="#83A7BD",      # 官方 经典 constants.ui: alist_hicolor_win=0xFF83A7BD
     led="#37A854",
 )
 
 DESKTOP_SKINS: dict[str, DesktopSkin] = {
-    "picasa_classic": PICASA_SKIN,
+    "classic_classic": CLASSIC_SKIN,
 }
 
 
@@ -114,7 +114,7 @@ def _render_rounded_pill(
     inner_rgb: tuple[int, int, int] = (255, 255, 255),
     bg_hex: str = "#ECEDF0",
 ) -> ImageTk.PhotoImage:
-    """2× 超采样抗锯齿渲染 Picasa 3 瓷白→缎银两段式光泽按钮（带底部柔和投影与全局缓存）。"""
+    """2× 超采样抗锯齿渲染 经典 瓷白→缎银两段式光泽按钮（带底部柔和投影与全局缓存）。"""
     cache_key = (w, h, radius, top_rgb, bot_rgb, border_rgb, inner_rgb, bg_hex)
     cached = _PILL_IMAGE_CACHE.get(cache_key)
     if cached is not None:
@@ -124,7 +124,7 @@ def _render_rounded_pill(
     bg_rgb = tuple(int(bg_hex.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
     base = Image.new("RGBA", (W, H), (*bg_rgb, 255))
 
-    # 底部 1px 柔和投影（Picasa 3 标志性悬浮微立体）
+    # 底部 1px 柔和投影（经典 标志性悬浮微立体）
     sh = ImageDraw.Draw(base)
     sh.rounded_rectangle([2, 3, W - 2, H - 1], radius=R, fill=(208, 212, 218, 255))
 
@@ -154,8 +154,8 @@ def _render_rounded_pill(
     return tk_im
 
 
-class PicasaPillButton(tk.Canvas):
-    """Picasa 3 标志性圆润银白渐变小方/胶囊按钮（支持 15px 图标 + 文字，悬停淡蓝高光）。"""
+class ClassicPillButton(tk.Canvas):
+    """经典 标志性圆润银白渐变小方/胶囊按钮（支持 15px 图标 + 文字，悬停淡蓝高光）。"""
 
     def __init__(
         self,
@@ -230,9 +230,9 @@ class PicasaPillButton(tk.Canvas):
             self._cmd()
 
 
-class PicasaSectionHeader(tk.Canvas):
+class ClassicSectionHeader(tk.Canvas):
     """
-    1:1 复刻 Google Picasa 3 左侧全宽相连折叠标题栏：
+    1:1 复刻 经典左侧全宽相连折叠标题栏：
     - 100% 贴边全宽相连（无左右悬空留白），顶部 1px 纯白高光 + 底部 1px 深灰细线
     - 柔和银灰立体渐变（#F5F6F8 → #DFDFE3）
     - 左侧标志性 16px 立体白银圆纽 + 翡翠绿三角箭头（展开 ▾ / 折叠 ▸），点击支持折叠/展开！
@@ -295,7 +295,7 @@ class PicasaSectionHeader(tk.Canvas):
         self._im_hov = self._render_bg((247, 249, 251), (234, 238, 243))
         self._bg_id = self.create_image(0, 0, anchor="nw", image=self._im_hov if self._hover else self._im_norm)
 
-        # 轻量级 Picasa 3 左侧小圆纽 + 翡翠绿三角
+        # 轻量级 经典 左侧小圆纽 + 翡翠绿三角
         cx, cy = 13, h // 2
         r = 6
         self.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#F7F8FA", outline="#B5BAC3", width=1)
@@ -307,9 +307,9 @@ class PicasaSectionHeader(tk.Canvas):
         self.create_text(25, cy, anchor="w", text=self._text, font=("Microsoft YaHei UI", 9, "bold"), fill="#3A4048")
 
 
-class PicasaSegmentedBar(tk.Canvas):
+class ClassicSegmentedBar(tk.Canvas):
     """
-    1:1 复刻 Picasa 3 顶部相连分段按钮组（外侧圆角 6px，内部共享 1px 细分割线，选中态沉孔淡天蓝）。
+    1:1 复刻 经典 顶部相连分段按钮组（外侧圆角 6px，内部共享 1px 细分割线，选中态沉孔淡天蓝）。
     items: list of (key, label, icon_or_None, is_active, callback)
     """
 
@@ -396,7 +396,7 @@ class PicasaSegmentedBar(tk.Canvas):
             hovered = (i == hover_idx)
             sx0, sx1 = x0 * s, x1 * s
             if active:
-                # 1:1 Picasa 3 沉孔钢蓝按下态（带顶部内阴影）
+                # 1:1 经典 沉孔钢蓝按下态（带顶部内阴影）
                 t_col, b_col = (148, 174, 196), (186, 206, 222)
                 for y in range(H):
                     col = _lerp(t_col, b_col, y / max(1, H - 1))
@@ -454,9 +454,9 @@ class PicasaSegmentedBar(tk.Canvas):
                 self.create_text(x0 + sw // 2, cy, anchor="center", text=label, fill=fg, font=f_use)
 
 
-def make_picasa_sunken_pane(parent: tk.Misc, inner_bg: str = "#F3F3F3") -> tuple[tk.Frame, tk.Frame]:
+def make_classic_sunken_pane(parent: tk.Misc, inner_bg: str = "#F3F3F3") -> tuple[tk.Frame, tk.Frame]:
     """
-    Picasa 3 经典沉孔立体面板框架（外层 1px 柔和灰框 + 内层 1px 顶部/左侧微妙内阴影 + 纯净内底）。
+    经典 经典沉孔立体面板框架（外层 1px 柔和灰框 + 内层 1px 顶部/左侧微妙内阴影 + 纯净内底）。
     返回 (outer_frame, inner_frame)。
     """
     outer = tk.Frame(parent, bg="#AEB3BC", padx=1, pady=1)
@@ -467,8 +467,8 @@ def make_picasa_sunken_pane(parent: tk.Misc, inner_bg: str = "#F3F3F3") -> tuple
     return outer, inner
 
 
-class PicasaZoomSlider(tk.Canvas):
-    """1:1 复刻 Picasa 3 冰蓝沉孔滑槽 + 3D 竖椭圆瓷白压纹滑块（带居中刻槽与柔和投影）。"""
+class ClassicZoomSlider(tk.Canvas):
+    """1:1 复刻 经典 冰蓝沉孔滑槽 + 3D 竖椭圆瓷白压纹滑块（带居中刻槽与柔和投影）。"""
 
     def __init__(
         self,
@@ -531,7 +531,7 @@ class PicasaZoomSlider(tk.Canvas):
         td.line([(x1 - 10, ty0 + 4), (x1 - 10, ty1 - 4)], fill=(255, 255, 255, 245), width=2)
         self._track_im = ImageTk.PhotoImage(tr.resize((w, h), Image.Resampling.LANCZOS).convert("RGB"))
 
-        # 2. Picasa 3 经典竖椭圆瓷白滑块（13×21，带柔和底阴影 + 居中竖刻槽）
+        # 2. 经典 经典竖椭圆瓷白滑块（13×21，带柔和底阴影 + 居中竖刻槽）
         def _make_thumb(hovered: bool) -> ImageTk.PhotoImage:
             tw, th = 16, 24
             TW, TH = tw * s, th * s
@@ -596,8 +596,8 @@ class PicasaZoomSlider(tk.Canvas):
             self._on_release_cb(int(self._var.get()))
 
 
-class PicasaScrollbar(tk.Canvas):
-    """1:1 复刻 Picasa 3 15px 金属沉槽垂直滚动条（上下钢蓝箭头帽 + 3D 圆柱瓷白滑块）。"""
+class ClassicScrollbar(tk.Canvas):
+    """1:1 复刻 经典 15px 金属沉槽垂直滚动条（上下钢蓝箭头帽 + 3D 圆柱瓷白滑块）。"""
 
     def __init__(self, parent: tk.Misc, command: Callable | None = None, width: int = 15, parent_bg: str = "#F3F3F3"):
         super().__init__(parent, width=width, bg="#E2E4E9", highlightthickness=0, bd=0, cursor="hand2")
@@ -721,8 +721,8 @@ class PicasaScrollbar(tk.Canvas):
         self.create_image(1, y0, anchor="nw", image=self._thumb_im)
 
 
-def render_picasa_slim_blue_bar(w: int, h: int = 19) -> ImageTk.PhotoImage:
-    """1:1 复刻 Picasa 3 底部 19px 纤细钢蓝信息条（#5E90B9 → #497CA7）。"""
+def render_classic_slim_blue_bar(w: int, h: int = 19) -> ImageTk.PhotoImage:
+    """1:1 复刻 经典 底部 19px 纤细钢蓝信息条（#5E90B9 → #497CA7）。"""
     im = Image.new("RGB", (max(400, w), h), (78, 128, 170))
     d = ImageDraw.Draw(im)
     for y in range(h):
@@ -734,8 +734,8 @@ def render_picasa_slim_blue_bar(w: int, h: int = 19) -> ImageTk.PhotoImage:
     return ImageTk.PhotoImage(im)
 
 
-def render_picasa_search_lens(size: int = 15) -> ImageTk.PhotoImage:
-    """2× 超采样绘制 Picasa 3 搜索框左侧标志性浅蓝玻璃放大镜图标。"""
+def render_classic_search_lens(size: int = 15) -> ImageTk.PhotoImage:
+    """2× 超采样绘制 经典 搜索框左侧标志性浅蓝玻璃放大镜图标。"""
     s = 2
     S = size * s
     im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -748,8 +748,8 @@ def render_picasa_search_lens(size: int = 15) -> ImageTk.PhotoImage:
     return ImageTk.PhotoImage(im.resize((size, size), Image.Resampling.LANCZOS))
 
 
-def render_picasa_zoom_icon(size: int = 18) -> ImageTk.PhotoImage:
-    """2× 超采样绘制 Picasa 3 底部缩放滑块左侧迷你风景画+放大镜图标。"""
+def render_classic_zoom_icon(size: int = 18) -> ImageTk.PhotoImage:
+    """2× 超采样绘制 经典 底部缩放滑块左侧迷你风景画+放大镜图标。"""
     s = 2
     W, H = int(size * 1.25) * s, size * s
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -763,8 +763,8 @@ def render_picasa_zoom_icon(size: int = 18) -> ImageTk.PhotoImage:
     return ImageTk.PhotoImage(im.resize((int(size * 1.25), size), Image.Resampling.LANCZOS))
 
 
-def render_picasa_green_glyph(kind: str, size: int = 14, active: bool = False) -> ImageTk.PhotoImage:
-    """1:1 复刻 Picasa 3 顶栏「过滤器」翡翠绿图标（星标 / GPS 图钉 / 胶片笔记 / 文件夹）。"""
+def render_classic_green_glyph(kind: str, size: int = 14, active: bool = False) -> ImageTk.PhotoImage:
+    """1:1 复刻 经典 顶栏「过滤器」翡翠绿图标（星标 / GPS 图钉 / 胶片笔记 / 文件夹）。"""
     s = 2
     S = size * s
     im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -782,12 +782,12 @@ def render_picasa_green_glyph(kind: str, size: int = 14, active: bool = False) -
             pts.append((c + r * math.cos(ang), c + r * math.sin(ang)))
         d.polygon(pts, fill=fg, outline=fg_dark)
     elif kind == "gps":
-        # 经典 Picasa 绿色定位图钉
+        # 经典 Classic 绿色定位图钉
         d.ellipse([c - S * 0.28, S * 0.10, c + S * 0.28, S * 0.64], fill=fg, outline=fg_dark)
         d.polygon([(c - S * 0.20, S * 0.50), (c + S * 0.20, S * 0.50), (c, S * 0.92)], fill=fg)
         d.ellipse([c - S * 0.10, S * 0.28, c + S * 0.10, S * 0.46], fill=(255, 255, 255, 220) if not active else (112, 148, 178, 255))
     elif kind == "notes":
-        # 经典 Picasa 绿色胶片条图标
+        # 经典 Classic 绿色胶片条图标
         d.rounded_rectangle([S * 0.14, S * 0.16, S * 0.86, S * 0.84], radius=3, fill=fg, outline=fg_dark)
         d.rectangle([S * 0.28, S * 0.30, S * 0.72, S * 0.70], fill=(244, 246, 248, 235) if not active else (130, 162, 190, 255))
         for sy in (0.22, 0.44, 0.66):
@@ -800,8 +800,8 @@ def render_picasa_green_glyph(kind: str, size: int = 14, active: bool = False) -
     return ImageTk.PhotoImage(im.resize((size, size), Image.Resampling.LANCZOS))
 
 
-class PicasaFilterBar(tk.Frame):
-    """1:1 复刻 Picasa 3 顶栏「过滤器」：上方小灰字标题 + 下方 22px 翡翠绿图标分段条（带防抖悬停提示）。"""
+class ClassicFilterBar(tk.Frame):
+    """1:1 复刻 经典 顶栏「过滤器」：上方小灰字标题 + 下方 22px 翡翠绿图标分段条（带防抖悬停提示）。"""
 
     def __init__(
         self,
@@ -817,12 +817,12 @@ class PicasaFilterBar(tk.Frame):
         self._tooltips: list[str] = []
         self._glyph_refs: list[ImageTk.PhotoImage] = []
         for key, tip, is_act, cb in items:
-            gl = render_picasa_green_glyph(key, 13, active=is_act)
+            gl = render_classic_green_glyph(key, 13, active=is_act)
             self._glyph_refs.append(gl)
             self._tooltips.append(tip)
             seg_items.append((key, "", gl, is_act, cb))
 
-        self._bar = PicasaSegmentedBar(self, items=seg_items, height=22, radius=3, font=("Microsoft YaHei UI", 8), parent_bg=parent_bg)
+        self._bar = ClassicSegmentedBar(self, items=seg_items, height=22, radius=3, font=("Microsoft YaHei UI", 8), parent_bg=parent_bg)
         self._bar.pack(anchor="w")
         self._bar.bind("<Motion>", self._on_bar_motion, add="+")
         self._bar.bind("<Leave>", lambda _e: self._tip_lbl.config(text="过滤器", fg="#808892"), add="+")
@@ -835,8 +835,8 @@ class PicasaFilterBar(tk.Frame):
             self._tip_lbl.config(text="过滤器", fg="#808892")
 
 
-class PicasaSplitter(tk.Canvas):
-    """1:1 复刻 Picasa 3 左右分栏 7px 银灰分隔条（居中 3 颗立体压纹圆点手柄，支持丝滑拖拽调宽）。"""
+class ClassicSplitter(tk.Canvas):
+    """1:1 复刻 经典 左右分栏 7px 银灰分隔条（居中 3 颗立体压纹圆点手柄，支持丝滑拖拽调宽）。"""
 
     def __init__(self, parent: tk.Misc, left_frame: tk.Frame, min_w: int = 180, max_w: int = 380):
         super().__init__(parent, width=7, bg="#E5E7EB", highlightthickness=0, bd=0, cursor="sb_h_double_arrow")
@@ -1145,8 +1145,8 @@ class ZoomPanCanvas(tk.Canvas):
             self._on_double_click()
 
 
-def make_picasa_card(parent: tk.Misc, skin: DesktopSkin = PICASA_SKIN, padx: int = 12, pady: int = 10) -> tuple[tk.Frame, tk.Frame]:
-    """经典 Picasa 3 柔和浅灰描边 + 顶部微高光纯白卡片容器。"""
+def make_classic_card(parent: tk.Misc, skin: DesktopSkin = CLASSIC_SKIN, padx: int = 12, pady: int = 10) -> tuple[tk.Frame, tk.Frame]:
+    """经典 经典 柔和浅灰描边 + 顶部微高光纯白卡片容器。"""
     outer = tk.Frame(parent, bg=skin.border, padx=1, pady=1)
     rim = tk.Frame(outer, bg=skin.specular, padx=1, pady=1)
     rim.pack(fill="both", expand=True)

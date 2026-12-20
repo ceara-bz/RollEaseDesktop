@@ -8,3 +8,12 @@ dist/
 build/
 *.spec
 .DS_Store
+
+# IDE / 本地缓存
+.idea/
+.vscode/
+.pytest_cache/
+*.log
+
+# 暗房导出产物
+developed/
