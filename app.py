@@ -76,7 +76,9 @@ CLASSIC_ICON_DIR = Path(__file__).resolve().parent / "assets" / "classic"
 def fmt_date(ms: int | None) -> str:
     if not ms:
         return "—"
-    return datetime.datetime.fromtimestamp(ms / 1000).strftime("%Y年%m月%d日")
+    # 不用 strftime 的中文格式：Windows 非中文 locale 下会 UnicodeEncodeError
+    d = datetime.datetime.fromtimestamp(ms / 1000)
+    return f"{d.year}年{d.month}月{d.day}日"
 
 
 def fmt_year(ms: int | None) -> str:
