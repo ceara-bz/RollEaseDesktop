@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>桌面端（Windows）· 不胶虑 RollEase</title>
+  <meta name="description" content="不胶虑 RollEase 桌面端（Windows）页面：检查 GitHub 上的最新版本、更新日期并下载。" />
+  <style>
+    :root {
+      --bg: #F7F7F5; --surface: #FFFFFF; --text: #1F1F1D; --muted: #666660;
+      --border: #E5E5DF; --accent: #726041; --accent-soft: #F3EFE8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141413; --surface: #1D1D1B; --text: #F2F2EE; --muted: #A3A39B;
+        --border: #2E2E2A; --accent: #D6B98C; --accent-soft: #2A251D;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.7; -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 32px 20px 56px; }
+    a { color: var(--accent); }
+    h1 { font-size: 30px; margin: 14px 0 2px; }
+    h2 { font-size: 20px; margin: 30px 0 12px; }
+    .tagline { color: var(--accent); font-weight: 600; margin: 0 0 10px; }
+    .lead { color: var(--muted); }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-top: 20px; }
+    .panel h2 { margin: 0 0 12px; }
+    .btn {
+      display: inline-block; padding: 10px 18px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      font-weight: 600; font-size: 14px; text-decoration: none; cursor: pointer; font-family: inherit;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+    .btn:disabled { opacity: .55; cursor: default; }
+    #status { color: var(--muted); font-size: 14px; margin-top: 12px; }
+    #result { margin-top: 16px; }
+    .kv { display: grid; grid-template-columns: 92px 1fr; gap: 8px 14px; font-size: 15px; }
+    .kv dt { color: var(--muted); }
+    .kv dd { margin: 0; font-weight: 600; }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .note { font-size: 13px; color: var(--muted); }
+    .ok { color: var(--text); }
+    footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <p><a href="index.html">← 返回不胶虑首页</a></p>
+    <h1>不胶虑 · 桌面端<span class="tagline">（Windows）</span></h1>
+    <p class="lead">
+      不胶虑 RollEase Desktop：胶卷库存、相机与拍摄记录、EXIF / GPS 批量写入、暗房翻拍负转正。
+      Windows 单文件 exe，免安装；数据库保存在 exe 同目录的 <code>rollease_desktop.db</code>。
+    </p>
+
+    <section class="panel" aria-labelledby="check-title">
+      <h2 id="check-title">检查 GitHub 最新版本</h2>
+      <p class="lead" style="margin-top:0">
+        点击从 GitHub 读取桌面端最新 Release，显示<strong>版本号</strong>与<strong>更新日期</strong>。
+      </p>
+      <button class="btn primary" id="checkBtn" type="button">检查最新版本</button>
+      <div id="status" role="status">正在检查 GitHub…</div>
+      <div id="result" hidden>
+        <dl class="kv">
+          <dt>版本号</dt><dd id="ver"></dd>
+          <dt>更新日期</dt><dd id="date"></dd>
+          <dt>发布标题</dt><dd id="title"></dd>
+          <dt>安装包</dt><dd id="asset"></dd>
+        </dl>
+        <div class="links">
+          <a class="btn primary" id="download" href="#" rel="noopener">下载最新 exe</a>
+          <a class="btn" id="releaseLink" href="#" rel="noopener">在 GitHub 查看 Release</a>
+        </div>
+        <p class="note" id="sourceNote"></p>
+      </div>
+    </section>
+
+    <h2>反馈与源码</h2>
+    <p class="lead">
+      使用问题 / Bug 反馈（与桌面端下载分开）：
+      <a href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">GitHub Issues</a>
+    </p>
+    <p class="lead">
+      桌面端源码：<a href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a>
+      · <a href="https://github.com/ceara-bz/RollEaseDesktop/releases" target="_blank" rel="noopener">所有版本</a>
+    </p>
+
+    <footer>
+      不胶虑 RollEase · 与任何相机、胶卷或软件厂商均无关联。
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var REPO = 'ceara-bz/RollEaseDesktop';
+      var API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
+      var btn = document.getElementById('checkBtn');
+      var statusEl = document.getElementById('status');
+      var resultEl = document.getElementById('result');
+
+      function fmtDate(s) {
+        var d = new Date(s);
+        if (isNaN(d.getTime())) return String(s || '未知');
+        return d.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+      }
+      function fmtSize(n) {
+        if (!n) return '';
+        return ' · ' + (n / 1048576).toFixed(1) + ' MB';
+      }
+      function show(v) {
+        document.getElementById('ver').textContent = v.version;
+        document.getElementById('date').textContent = fmtDate(v.publishedAt);
+        document.getElementById('title').textContent = v.name || ('不胶虑桌面端 ' + v.version);
+        document.getElementById('asset').textContent = (v.assetName || 'Windows exe') + fmtSize(v.assetSize);
+        var dl = document.getElementById('download');
+        dl.href = v.downloadUrl;
+        var rel = document.getElementById('releaseLink');
+        rel.href = v.releaseUrl;
+        document.getElementById('sourceNote').textContent = v.fallback
+          ? 'GitHub API 暂时受限，以上是最近一次验证的版本（可点 Release 链接到 GitHub 查看最新）。'
+          : '已从 GitHub 获取最新 Release。';
+        resultEl.hidden = false;
+      }
+
+      function fromApi(j) {
+        var assets = j.assets || [];
+        var exe = assets.find(function (a) { return /\.exe$/i.test(a.name); }) || assets[0] || {};
+        return {
+          version: j.tag_name,
+          name: j.name,
+          publishedAt: j.published_at,
+          releaseUrl: j.html_url,
+          downloadUrl: exe.browser_download_url || '',
+          assetName: exe.name,
+          assetSize: exe.size
+        };
+      }
+
+      function check() {
+        btn.disabled = true;
+        resultEl.hidden = true;
+        statusEl.textContent = '正在检查 GitHub…';
+        fetch(API + '?ts=' + Date.now(), {
+          headers: { 'Accept': 'application/vnd.github+json' }, cache: 'no-store'
+        }).then(function (r) {
+          if (!r.ok) throw new Error('GitHub API HTTP ' + r.status);
+          return r.json();
+        }).then(function (j) {
+          show(fromApi(j));
+          statusEl.textContent = '检查完成。';
+        }).catch(function (err) {
+          fetch('desktop-version.json?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+            if (!r.ok) throw err;
+            return r.json();
+          }).then(function (j) {
+            j.fallback = true;
+            show(j);
+            statusEl.textContent = '检查完成（GitHub API 暂时受限，显示最近验证的版本）。';
+          }).catch(function () {
+            statusEl.textContent = '检查失败：' + (err && err.message ? err.message : err) + '。可直接打开 GitHub Releases 查看。';
+          });
+        }).finally(function () {
+          btn.disabled = false;
+        });
+      }
+
+      btn.addEventListener('click', check);
+      check();
+    })();
+  </script>
+</body>
+</html>
