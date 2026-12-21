@@ -608,12 +608,45 @@ def test_film_darkroom_engine():
     base_rgb = sample_film_base_from_point(neg_im, 10, 10)
     assert abs(base_rgb[0] - 220) < 2 and abs(base_rgb[1] - 150) < 2 and abs(base_rgb[2] - 95) < 2, base_rgb
 
-    # 2. 彩负反相：片基变暗、暗底片中心变为亮正片
+    # 2. 彩负反相（Linear + Dmin 管线）：片基变暗、暗底片中心变为亮正片
     pos_im = develop_image(neg_im, DarkroomParams(film_mode="color_neg", base_rgb=base_rgb, border_trim_pct=0.0))
     pos_arr = np.asarray(pos_im)
     center_luma = float(pos_arr[60, 80].mean())
     border_luma = float(pos_arr[10, 10].mean())
     assert center_luma > border_luma + 120, (center_luma, border_luma)
+
+    # 2b. 验收核心：线性空间合成橙色片基 [0.86, 0.62, 0.40] × 中性灰阶负片，反相后各灰阶严格 R≈G≈B（彻底消除偏蓝）
+    from film_darkroom import _linear_to_srgb
+    dmin_lin = np.array([0.86, 0.62, 0.40], dtype=np.float32)
+    wedge_lin = np.zeros((100, 160, 3), dtype=np.float32)
+    # 外圈 10% 放置未曝光橙色片基，内部 4 级中性灰阶（不同密度透射率）
+    wedge_lin[:, :, :] = dmin_lin
+    wedge_lin[12:88, 18:50] = dmin_lin * 0.72
+    wedge_lin[12:88, 50:82] = dmin_lin * 0.36
+    wedge_lin[12:88, 82:114] = dmin_lin * 0.16
+    wedge_lin[12:88, 114:142] = dmin_lin * 0.05
+    wedge_srgb = np.round(_linear_to_srgb(wedge_lin) * 255.0).astype(np.uint8)
+    wedge_im = Image.fromarray(wedge_srgb, mode="RGB")
+
+    # 自动片基检测（外圈环带）与手动吸管片基结果一致，且全部灰阶无偏蓝 (|R-B| <= 3)
+    auto_out = np.asarray(develop_image(wedge_im, DarkroomParams(film_mode="color_neg", border_trim_pct=10.0)))
+    manual_base = sample_film_base_from_point(wedge_im, 4, 4, radius=2)
+    manual_out = np.asarray(develop_image(wedge_im, DarkroomParams(film_mode="color_neg", base_rgb=manual_base, border_trim_pct=10.0)))
+    for cx in (34, 66, 98, 128):
+        px_a = auto_out[50, cx].astype(int)
+        px_m = manual_out[50, cx].astype(int)
+        assert int(px_a.max() - px_a.min()) <= 3, f"自动去色罩灰阶偏色: {px_a}"
+        assert int(px_m.max() - px_m.min()) <= 3, f"手动去色罩灰阶偏色: {px_m}"
+        assert int(np.abs(px_a - px_m).max()) <= 3, f"自动与手动片基不一致: {px_a} vs {px_m}"
+
+    # 2c. P1 中灰吸管白平衡验证：故意给灰阶加蓝色偏，用中灰吸管校正后恢复 R≈G≈B
+    cast_lin = wedge_lin.copy()
+    cast_lin[12:88, 18:142, 2] *= 0.65  # 蓝通道透射偏低 -> 正片偏蓝
+    cast_im = Image.fromarray(np.round(_linear_to_srgb(cast_lin) * 255.0).astype(np.uint8), mode="RGB")
+    neu_pt = sample_film_base_from_point(cast_im, 66, 50, radius=3)
+    wb_out = np.asarray(develop_image(cast_im, DarkroomParams(film_mode="color_neg", base_rgb=manual_base, neutral_rgb=neu_pt, border_trim_pct=10.0)))
+    px_wb = wb_out[50, 66].astype(int)
+    assert int(px_wb.max() - px_wb.min()) <= 3, f"中灰吸管未校正偏色: {px_wb}"
 
     # 3. 黑白负片反相：三通道严格相等
     bw_im = develop_image(neg_im, DarkroomParams(film_mode="bw_neg", border_trim_pct=0.0))
@@ -635,6 +668,138 @@ def test_film_darkroom_engine():
         assert len(outs) == 1 and outs[0].exists() and p1.exists()
 
 
+def test_note_embedded_gps_and_contact_sheet_matcher():
+    """验证 V0.3.4 两项新能力：1) 手机端 shootNote 内嵌 GPS 自动解析同步；2) 整页底片照切分与乱序照片自动对齐。"""
+    import numpy as np
+    from PIL import ImageDraw
+    from contact_sheet_matcher import (
+        clear_album_frame_order,
+        match_photos_to_sheet,
+        save_album_frame_order,
+        slice_contact_sheet,
+    )
+    from sync_store import extract_frame_shooting_specs, extract_gps_entries_from_shoot_note, list_roll_photos
+
+    # 1. shootNote 内嵌 GPS 文本解析 + merge_v4_dict 自动落库 + extract_frame_shooting_specs 回退
+    sample_note = (
+        "[05/12 · 整卷 · 迫冲 +1 EV] 东京街头\n"
+        "[05/12 · 第1张 · 50mm · f/2 · 1/500s · ISO400 · GPS 35.689500,139.691700] 银座十字路口\n"
+        "[05/12 · 第2张 · 50mm · f/5.6 · 1/250s · GPS 35.658034,139.701636] 涩谷天桥\n"
+    )
+    gps_rows = extract_gps_entries_from_shoot_note(sample_note, 901)
+    assert len(gps_rows) == 2
+    assert gps_rows[0]["frame"] == 1 and abs(gps_rows[0]["latitude"] - 35.6895) < 1e-5
+    assert gps_rows[1]["frame"] == 2 and abs(gps_rows[1]["longitude"] - 139.701636) < 1e-5
+
+    specs = extract_frame_shooting_specs(
+        ["[05/12 · 第1张 · 50mm · f/2 · 1/500s · ISO400 · GPS 35.689500,139.691700] 银座十字路口"],
+        None,
+    )
+    assert specs["gps"] is not None and "35.6895" in specs["gps"], specs
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        store = DesktopStore(tmp / "test_note_gps.db")
+        try:
+            payload = {
+                "schemaVersion": 4,
+                "inStock": [],
+                "cameras": [],
+                "loadRecords": [
+                    {
+                        "id": 901,
+                        "syncId": "roll-gps-note-01",
+                        "filmName": "Kodak Portra 400",
+                        "camera": "Leica M6",
+                        "loadedDateMillis": 1734700000000,
+                        "status": "FINISHED",
+                        "totalFrames": 36,
+                        "shotCount": 2,
+                        "shootNote": sample_note,
+                        "updatedAtMillis": 1734700000000,
+                    }
+                ],
+                "frameExifLogs": [],  # 手机端不再写独立 GPS 文件，全部从 shootNote 解析
+            }
+            summary = store.merge_v4_dict(payload)
+            assert summary["exif_frames"] >= 2, summary
+            recs = store.get_load_records()
+            assert len(recs) == 1
+            exifs = {int(e["frame"]): e for e in store.get_frame_exif_for_record(recs[0])}
+            assert 1 in exifs and 2 in exifs
+            assert abs(exifs[1]["latitude"] - 35.6895) < 1e-5
+            assert abs(exifs[2]["longitude"] - 139.701636) < 1e-5
+        finally:
+            store.conn.close()
+
+        # 2. 合成 2×2 整页正片接触印样 + 乱序且部分旋转的 4 张独立照片，验证自动对齐 100% 命中
+        patterns = []
+        cell_w, cell_h = 120, 90
+        # 4 张几何/色彩结构明显不同的合成图
+        for idx in range(4):
+            im = Image.new("RGB", (cell_w, cell_h), (240, 240, 240))
+            dr = ImageDraw.Draw(im)
+            if idx == 0:
+                dr.rectangle([0, 0, 60, 90], fill=(20, 40, 180))
+                dr.ellipse([65, 10, 115, 60], fill=(220, 60, 40))
+            elif idx == 1:
+                dr.rectangle([0, 0, 120, 45], fill=(30, 150, 50))
+                dr.rectangle([20, 50, 100, 85], fill=(20, 20, 20))
+            elif idx == 2:
+                dr.polygon([(10, 80), (60, 10), (110, 80)], fill=(180, 110, 20))
+                dr.rectangle([0, 0, 35, 35], fill=(25, 25, 90))
+            else:
+                dr.rectangle([60, 0, 120, 90], fill=(160, 30, 140))
+                dr.rectangle([10, 45, 55, 85], fill=(30, 120, 160))
+            patterns.append(im)
+
+        # 拼成 2×2 整页印样
+        sheet = Image.new("RGB", (cell_w * 2, cell_h * 2), (255, 255, 255))
+        sheet.paste(patterns[0], (0, 0))
+        sheet.paste(patterns[1], (cell_w, 0))
+        sheet.paste(patterns[2], (0, cell_h))
+        sheet.paste(patterns[3], (cell_w, cell_h))
+        sheet_path = tmp / "contact_sheet.png"
+        sheet.save(sheet_path)
+
+        # 乱序保存 4 张数码照，并故意旋转其中一张 180°
+        album = tmp / "roll_album"
+        album.mkdir()
+        shuffled_order = [2, 0, 3, 1]
+        photo_paths = []
+        for k, p_idx in enumerate(shuffled_order):
+            out_im = patterns[p_idx].transpose(Image.Transpose.ROTATE_180) if p_idx == 2 else patterns[p_idx]
+            pp = album / f"scan_{k:02d}_orig{p_idx}.png"
+            out_im.save(pp)
+            photo_paths.append(pp)
+
+        cells = slice_contact_sheet(
+            sheet_path,
+            rows=2,
+            cols=2,
+            margin_left_pct=0.0,
+            margin_right_pct=0.0,
+            margin_top_pct=0.0,
+            margin_bottom_pct=0.0,
+            cell_trim_pct=4.0,
+            film_mode="positive",
+        )
+        assert len(cells) == 4
+        matches = match_photos_to_sheet(cells, photo_paths)
+        assert len(matches) == 4
+        for expected_idx, m in enumerate(matches):
+            assert m.photo_path is not None and f"orig{expected_idx}.png" in m.photo_path.name, (expected_idx, m)
+
+        # 验证非破坏性排序写入与 list_roll_photos 读取 + 还原
+        ordered_names = [m.photo_path.name for m in matches if m.photo_path is not None]
+        save_album_frame_order(album, ordered_names)
+        listed = list_roll_photos(album)
+        assert [p.name for p in listed] == ordered_names
+        assert clear_album_frame_order(album) is True
+        listed_default = list_roll_photos(album)
+        assert [p.name for p in listed_default] == sorted(p.name for p in photo_paths)
+
+
 if __name__ == "__main__":
     test_desktop_skins()
     test_local_folder_import_and_phone_bind()
@@ -643,5 +808,6 @@ if __name__ == "__main__":
     test_lan_sync_server_concurrency_and_pin_lockout()
     test_review_v017_contracts()
     test_film_darkroom_engine()
+    test_note_embedded_gps_and_contact_sheet_matcher()
     test_ui_zoom_pan_and_zero_flash()
-    print("RollEaseDesktop tests: ALL 8 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, ZERO-FLASH PS ZOOM UI) PASSED")
+    print("RollEaseDesktop tests: ALL 9 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, NOTE-GPS & CONTACT SHEET ALIGN, ZERO-FLASH PS ZOOM UI) PASSED")

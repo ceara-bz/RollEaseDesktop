@@ -898,6 +898,23 @@ class DesktopStore:
         if isinstance(raw_exif, list) and raw_exif:
             self.upsert_frame_exif_entries(raw_exif)
 
+        # 4b. Android V0.8.6+：GPS 坐标直接内嵌在单帧 shootNote 中，同步提取入库以驱动地图与 EXIF 写入
+        note_gps_entries: list[dict[str, Any]] = []
+        for rec_row in self.get_load_records():
+            rid = rec_row.get("remoteId")
+            if rid is None:
+                continue
+            note_gps_entries.extend(
+                extract_gps_entries_from_shoot_note(
+                    rec_row.get("shootNote"),
+                    record_id=int(rid),
+                    camera=str(rec_row.get("camera") or ""),
+                    fallback_ts_ms=int(rec_row.get("updatedAtMillis") or rec_row.get("loadedDateMillis") or now_ms()),
+                )
+            )
+        if note_gps_entries:
+            self.upsert_frame_exif_entries(note_gps_entries)
+
         # Favorites union
         settings = data.get("settings") or {}
         local_favs = set(json.loads(self.get_setting("favorites_json", "[]") or "[]"))
@@ -968,6 +985,57 @@ _SHUTTER_FRAC_RE = re.compile(r"\b1/(\d+)s?\b")
 _SHUTTER_SEC_RE = re.compile(r"\b(\d+(?:\.\d+)?)s\b")
 _ISO_RE = re.compile(r"\bISO\s*(\d{2,5})\b", re.IGNORECASE)
 _FOCAL_RE = re.compile(r"\b(\d{2,3})\s*mm\b", re.IGNORECASE)
+_GPS_NOTE_RE = re.compile(r"GPS[:\s]+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def extract_gps_entries_from_shoot_note(
+    shoot_note: str | None,
+    record_id: int,
+    camera: str = "",
+    fallback_ts_ms: int = 0,
+) -> list[dict[str, Any]]:
+    """从 Android V0.8.6+ 合并写入单帧笔记的 shootNote 中提取帧级 GPS 坐标。"""
+    if not shoot_note or record_id <= 0:
+        return []
+    out: dict[int, dict[str, Any]] = {}
+    for raw_line in shoot_note.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = _FRAME_TAG_RE.match(line)
+        if not m:
+            continue
+        gm = _GPS_NOTE_RE.search(line)
+        if not gm:
+            continue
+        try:
+            lat = float(gm.group(1))
+            lon = float(gm.group(2))
+        except ValueError:
+            continue
+        spec = m.group(1)
+        frames: list[int] = []
+        for token in spec.split(","):
+            token = token.strip()
+            if "-" in token:
+                a_s, b_s = token.split("-", 1)
+                if a_s.strip().isdigit() and b_s.strip().isdigit():
+                    a, b = int(a_s.strip()), int(b_s.strip())
+                    frames.extend(range(min(a, b), max(a, b) + 1))
+            elif token.isdigit():
+                frames.append(int(token))
+        for f in frames:
+            if f > 0:
+                out[f] = {
+                    "recordId": int(record_id),
+                    "frame": int(f),
+                    "timestampMs": int(fallback_ts_ms or now_ms()),
+                    "latitude": round(lat, 6),
+                    "longitude": round(lon, 6),
+                    "camera": camera,
+                    "note": line,
+                }
+    return list(out.values())
 
 
 def parse_notes_by_frame(shoot_note: str | None) -> tuple[dict[int, list[str]], list[str]]:
@@ -1061,6 +1129,13 @@ def extract_frame_shooting_specs(frame_notes: list[str], fmeta: dict[str, Any] |
     gps = None
     if fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None:
         gps = f"{float(fmeta['latitude']):.6f}, {float(fmeta['longitude']):.6f}"
+    else:
+        m_gps = _GPS_NOTE_RE.search(joined)
+        if m_gps:
+            try:
+                gps = f"{float(m_gps.group(1)):.6f}, {float(m_gps.group(2)):.6f}"
+            except ValueError:
+                gps = None
 
     return {
         "shutter": shutter,
@@ -1075,10 +1150,32 @@ def extract_frame_shooting_specs(frame_notes: list[str], fmeta: dict[str, Any] |
 def list_roll_photos(folder: Path) -> list[Path]:
     if not folder or not folder.exists():
         return []
-    return sorted(
+    natural = sorted(
         [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in PHOTO_EXTS],
         key=_natural_sort_key,
     )
+    order_file = folder / "_rollease_frame_order.json"
+    if not order_file.exists():
+        return natural
+    try:
+        data = json.loads(order_file.read_text(encoding="utf-8"))
+        ordered_names = data.get("ordered_files") or []
+        if not isinstance(ordered_names, list) or not ordered_names:
+            return natural
+        by_name = {p.name: p for p in natural}
+        ordered: list[Path] = []
+        seen: set[str] = set()
+        for nm in ordered_names:
+            p = by_name.get(str(nm))
+            if p and p.name not in seen:
+                ordered.append(p)
+                seen.add(p.name)
+        for p in natural:
+            if p.name not in seen:
+                ordered.append(p)
+        return ordered
+    except Exception:
+        return natural
 
 
 def _deg_to_dms_rational(deg_value: float) -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:

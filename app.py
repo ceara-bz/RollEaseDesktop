@@ -44,6 +44,14 @@ from glass_theme import (
     render_classic_slim_blue_bar,
     render_classic_zoom_icon,
 )
+from contact_sheet_matcher import (
+    ORDER_FILE_NAME,
+    SheetMatchItem,
+    clear_album_frame_order,
+    match_photos_to_sheet,
+    save_album_frame_order,
+    slice_contact_sheet,
+)
 from film_darkroom import (
     DARKROOM_PRESETS,
     DarkroomParams,
@@ -1459,6 +1467,10 @@ class RollEaseDesktopApp(tk.Tk):
             lnk.pack(side="left", padx=6)
             lnk.bind("<Button-1>", lambda _e, fn=link_cmd: fn())
         if album_dir:
+            if photos:
+                lnk_align = tk.Label(link_box, text="底片页对齐", font=self._font(9, "bold"), bg=s.bg, fg="#1B6E41", cursor="hand2")
+                lnk_align.pack(side="left", padx=6)
+                lnk_align.bind("<Button-1>", lambda _e, r=rec, d=album_dir, ps=photos: self._contact_sheet_align_dialog(r, d, ps))
             lnk_dir = tk.Label(link_box, text="打开目录", font=self._font(9), bg=s.bg, fg="#25648B", cursor="hand2")
             lnk_dir.pack(side="left", padx=(6, 0))
             lnk_dir.bind("<Button-1>", lambda _e, d=album_dir: os.startfile(str(d)))
@@ -2708,30 +2720,56 @@ class RollEaseDesktopApp(tk.Tk):
         )
         pick_btn.pack(side="left", padx=2)
 
+        pick_neutral_mode = [False]
+        pick_neu_btn = tk.Label(
+            act_grp, text="吸管采中灰", font=self._font(8), bg="#FFFFFF", fg=s.text,
+            highlightbackground="#B4B9C2", highlightthickness=1, padx=7, pady=2, cursor="hand2",
+        )
+        pick_neu_btn.pack(side="left", padx=2)
+
         def _toggle_pick(_e=None):
             pick_base_mode[0] = not pick_base_mode[0]
-            pick_btn.config(bg="#37A854" if pick_base_mode[0] else "#FFFFFF", fg="#FFFFFF" if pick_base_mode[0] else s.text)
             if pick_base_mode[0]:
+                pick_neutral_mode[0] = False
+                pick_neu_btn.config(bg="#FFFFFF", fg=s.text)
                 compare_orig[0] = True
                 compare_btn.config(bg="#25648B", fg="#FFFFFF")
                 _render_preview(False)
+            pick_btn.config(bg="#37A854" if pick_base_mode[0] else "#FFFFFF", fg="#FFFFFF" if pick_base_mode[0] else s.text)
+
+        def _toggle_pick_neutral(_e=None):
+            pick_neutral_mode[0] = not pick_neutral_mode[0]
+            if pick_neutral_mode[0]:
+                pick_base_mode[0] = False
+                pick_btn.config(bg="#FFFFFF", fg=s.text)
+                compare_orig[0] = False
+                compare_btn.config(bg="#FFFFFF", fg=s.text)
+                _render_preview(False)
+            pick_neu_btn.config(bg="#25648B" if pick_neutral_mode[0] else "#FFFFFF", fg="#FFFFFF" if pick_neutral_mode[0] else s.text)
 
         pick_btn.bind("<Button-1>", _toggle_pick)
+        pick_neu_btn.bind("<Button-1>", _toggle_pick_neutral)
 
         def _on_canvas_click_sample(event):
-            if not pick_base_mode[0] or base_pil_cache[0] is None:
+            if (not pick_base_mode[0] and not pick_neutral_mode[0]) or base_pil_cache[0] is None:
                 return
             vw, vh = max(1, zoom_cv.winfo_width()), max(1, zoom_cv.winfo_height())
             sc = zoom_cv.current_scale()
             ix = int(round(zoom_cv._cx + (event.x - vw / 2.0) / max(0.01, sc)))
             iy = int(round(zoom_cv._cy + (event.y - vh / 2.0) / max(0.01, sc)))
             rgb = sample_film_base_from_point(base_pil_cache[0], ix, iy)
-            self._darkroom_params.base_rgb = rgb
-            pick_base_mode[0] = False
-            compare_orig[0] = False
-            pick_btn.config(bg="#FFFFFF", fg=s.text)
-            compare_btn.config(bg="#FFFFFF", fg=s.text)
-            base_lbl.config(text=f"片基 RGB: ({int(rgb[0])}, {int(rgb[1])}, {int(rgb[2])})")
+            if pick_base_mode[0]:
+                self._darkroom_params.base_rgb = rgb
+                pick_base_mode[0] = False
+                compare_orig[0] = False
+                pick_btn.config(bg="#FFFFFF", fg=s.text)
+                compare_btn.config(bg="#FFFFFF", fg=s.text)
+                base_lbl.config(text=f"片基 RGB ({int(rgb[0])},{int(rgb[1])},{int(rgb[2])})")
+            elif pick_neutral_mode[0]:
+                self._darkroom_params.neutral_rgb = rgb
+                pick_neutral_mode[0] = False
+                pick_neu_btn.config(bg="#FFFFFF", fg=s.text)
+                neu_lbl.config(text=f"中灰参考 ({int(rgb[0])},{int(rgb[1])},{int(rgb[2])})")
             _render_preview(False)
 
         zoom_cv.bind("<Button-1>", _on_canvas_click_sample, add="+")
@@ -2777,6 +2815,41 @@ class RollEaseDesktopApp(tk.Tk):
             _schedule_preview()
 
         ClassicPillButton(base_row, text="自动", height=self._px(22), radius=4, font=self._font(8), parent_bg=s.surface, command=_reset_base).grid(row=0, column=1, sticky="e")
+
+        neu_row = tk.Frame(ctrl_inner, bg=s.surface)
+        neu_row.pack(fill="x", pady=(0, 4))
+        neu_row.columnconfigure(0, weight=1)
+        nrgb = self._darkroom_params.neutral_rgb
+        neu_lbl = tk.Label(
+            neu_row,
+            text=(f"中灰参考 ({int(nrgb[0])},{int(nrgb[1])},{int(nrgb[2])})" if nrgb else "中灰白平衡：关闭（可点吸管采灰）"),
+            font=self._font(8), bg=s.surface, fg=s.muted, anchor="w",
+        )
+        neu_lbl.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        def _reset_neutral():
+            self._darkroom_params.neutral_rgb = None
+            neu_lbl.config(text="中灰白平衡：关闭（可点吸管采灰）")
+            _schedule_preview()
+
+        ClassicPillButton(neu_row, text="清除", height=self._px(22), radius=4, font=self._font(8), parent_bg=s.surface, command=_reset_neutral).grid(row=0, column=1, sticky="e")
+
+        auto_lvl_var = tk.BooleanVar(value=bool(self._darkroom_params.auto_levels))
+        def _toggle_auto_levels():
+            self._darkroom_params.auto_levels = bool(auto_lvl_var.get())
+            _schedule_preview()
+        tk.Checkbutton(
+            ctrl_inner,
+            text="逐通道自动色阶（严重偏色老片再开）",
+            variable=auto_lvl_var,
+            command=_toggle_auto_levels,
+            font=self._font(8),
+            bg=s.surface,
+            fg=s.muted,
+            activebackground=s.surface,
+            selectcolor="#FFFFFF",
+            anchor="w",
+        ).pack(fill="x", pady=(0, 4))
 
         # 一键风格预设
         tk.Label(ctrl_inner, text="2. 胶片风格预设", font=self._font(9, "bold"), bg=s.surface, fg="#634B45").pack(anchor="w", pady=(6, 4))
@@ -3227,6 +3300,220 @@ class RollEaseDesktopApp(tk.Tk):
         ClassicPillButton(btn_row, text="保存配置", height=28, radius=7, parent_bg=s.surface, command=lambda: _save_cfg(False)).pack(side="left")
         ClassicPillButton(btn_row, text="WebDAV 双向合并", variant="blue", height=28, radius=7, parent_bg=s.surface, command=lambda: (_save_cfg(True), self._sync_webdav())).pack(side="left", padx=8)
         ClassicPillButton(btn_row, text="导出本地 JSON", height=28, radius=7, parent_bg=s.surface, command=self._export_json_file).pack(side="right")
+
+    def _contact_sheet_align_dialog(self, rec: dict, album_dir: Path, photos: list[Path]):
+        """整页底片照自动对齐乱序冲扫数码照对话框（纯本地离线 · 非破坏性排序）。"""
+        s = self.skin
+        dlg = tk.Toplevel(self)
+        dlg.title(f"底片页自动对齐 — {rec.get('filmName', '')}")
+        dlg.geometry("940x680")
+        dlg.minsize(780, 540)
+        dlg.configure(bg=s.bg)
+        dlg.transient(self)
+
+        state: dict = {
+            "sheet_path": None,
+            "matches": [],
+            "thumbs": [],
+            "swap_idx": None,
+            "busy": False,
+        }
+
+        top_card = make_classic_card(dlg, s, padx=12, pady=10)
+        top_card.pack(fill="x", padx=12, pady=(10, 6))
+
+        r1 = tk.Frame(top_card, bg=s.surface)
+        r1.pack(fill="x")
+        sheet_lbl_var = tk.StringVar(value="未选择整页底片照（支持透光翻拍的 6×6 底片保护页照片或接触印样）")
+
+        def _pick_sheet():
+            p = filedialog.askopenfilename(
+                parent=dlg,
+                title="选择整页底片照 / 接触印样",
+                filetypes=[("图片文件", "*.jpg *.jpeg *.png *.tif *.tiff *.webp *.bmp"), ("所有文件", "*.*")],
+            )
+            if p:
+                state["sheet_path"] = Path(p)
+                sheet_lbl_var.set(f"底片页：{Path(p).name}")
+
+        ClassicPillButton(r1, text="选择整页底片照", variant="blue", height=28, radius=6, parent_bg=s.surface, command=_pick_sheet).pack(side="left")
+        tk.Label(r1, textvariable=sheet_lbl_var, font=self._font(9), bg=s.surface, fg=s.text, anchor="w").pack(side="left", fill="x", expand=True, padx=10)
+
+        r2 = tk.Frame(top_card, bg=s.surface)
+        r2.pack(fill="x", pady=(8, 0))
+        rows_var = tk.IntVar(value=6)
+        cols_var = tk.IntVar(value=6)
+        mode_map = {"彩负反相": "color_neg", "黑白负片": "bw_neg", "正片/印样": "positive"}
+        mode_var = tk.StringVar(value="彩负反相")
+        row_ord_map = {"从上到下": "top_to_bottom", "从下到上": "bottom_to_top"}
+        row_ord_var = tk.StringVar(value="从上到下")
+        col_ord_map = {"从左到右": "left_to_right", "从右到左": "right_to_left"}
+        col_ord_var = tk.StringVar(value="从左到右")
+
+        tk.Label(r2, text="行数:", font=self._font(9), bg=s.surface, fg=s.muted).pack(side="left")
+        tk.Spinbox(r2, from_=1, to=12, width=3, textvariable=rows_var, font=self._font(9)).pack(side="left", padx=(3, 10))
+        tk.Label(r2, text="列数:", font=self._font(9), bg=s.surface, fg=s.muted).pack(side="left")
+        tk.Spinbox(r2, from_=1, to=12, width=3, textvariable=cols_var, font=self._font(9)).pack(side="left", padx=(3, 10))
+        tk.Label(r2, text="类型:", font=self._font(9), bg=s.surface, fg=s.muted).pack(side="left")
+        ttk.Combobox(r2, textvariable=mode_var, values=list(mode_map.keys()), state="readonly", width=10).pack(side="left", padx=(3, 10))
+        tk.Label(r2, text="行序:", font=self._font(9), bg=s.surface, fg=s.muted).pack(side="left")
+        ttk.Combobox(r2, textvariable=row_ord_var, values=list(row_ord_map.keys()), state="readonly", width=8).pack(side="left", padx=(3, 8))
+        tk.Label(r2, text="列序:", font=self._font(9), bg=s.surface, fg=s.muted).pack(side="left")
+        ttk.Combobox(r2, textvariable=col_ord_var, values=list(col_ord_map.keys()), state="readonly", width=8).pack(side="left", padx=(3, 10))
+
+        status_var = tk.StringVar(value=f"当前相册共 {len(photos)} 张照片。选择整页底片照后点击「开始智能对齐」。")
+
+        # 滚动结果区
+        body_wrap = tk.Frame(dlg, bg=s.bg)
+        body_wrap.pack(fill="both", expand=True, padx=12, pady=4)
+        cv = tk.Canvas(body_wrap, bg="#FFFFFF", highlightthickness=1, highlightbackground=s.border)
+        sb = ClassicScrollbar(body_wrap, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(cv, bg="#FFFFFF")
+        win_id = cv.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(win_id, width=e.width))
+        cv.bind("<MouseWheel>", lambda e: cv.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+
+        def _render_matches():
+            for w in inner.winfo_children():
+                w.destroy()
+            state["thumbs"].clear()
+            matches: list[SheetMatchItem] = state["matches"]
+            if not matches:
+                tk.Label(inner, text="尚未运行对齐", font=self._font(10), bg="#FFFFFF", fg=s.muted).pack(pady=40)
+                return
+
+            def _toggle_swap(idx: int):
+                prev = state["swap_idx"]
+                if prev is None:
+                    state["swap_idx"] = idx
+                    status_var.set(f"已选中 #{idx + 1:02d}，请点击另一行的「交换」即可互换两张数码照位置。")
+                    _render_matches()
+                elif prev == idx:
+                    state["swap_idx"] = None
+                    status_var.set("已取消交换选择。")
+                    _render_matches()
+                else:
+                    a, b = matches[prev], matches[idx]
+                    a.photo_path, b.photo_path = b.photo_path, a.photo_path
+                    a.score, b.score = b.score, a.score
+                    a.orientation, b.orientation = b.orientation, a.orientation
+                    state["swap_idx"] = None
+                    status_var.set(f"已互换 #{prev + 1:02d} 与 #{idx + 1:02d}。")
+                    _render_matches()
+
+            for idx, item in enumerate(matches):
+                row_bg = "#EDF5FF" if state["swap_idx"] == idx else ("#FFFFFF" if idx % 2 == 0 else "#F7F9FC")
+                rf = tk.Frame(inner, bg=row_bg, padx=10, pady=6)
+                rf.pack(fill="x")
+
+                tk.Label(rf, text=f"#{item.frame_no:02d}", width=4, font=self._font(10, "bold"), bg=row_bg, fg="#25648B").pack(side="left")
+
+                c_im = item.cell_image.copy()
+                c_im.thumbnail((96, 64), Image.Resampling.LANCZOS)
+                c_tk = ImageTk.PhotoImage(c_im)
+                state["thumbs"].append(c_tk)
+                tk.Label(rf, image=c_tk, bg="#1C2026", bd=1, relief="solid").pack(side="left", padx=(4, 8))
+
+                tk.Label(rf, text="→", font=self._font(11, "bold"), bg=row_bg, fg=s.muted).pack(side="left", padx=4)
+
+                if item.photo_path and item.photo_path.exists():
+                    try:
+                        p_im = ImageOps.exif_transpose(Image.open(item.photo_path)).convert("RGB")
+                        p_im.thumbnail((96, 64), Image.Resampling.LANCZOS)
+                        p_tk = ImageTk.PhotoImage(p_im)
+                        state["thumbs"].append(p_tk)
+                        tk.Label(rf, image=p_tk, bg="#1C2026", bd=1, relief="solid").pack(side="left", padx=(4, 10))
+                    except Exception:
+                        tk.Label(rf, text="[读取失败]", width=12, bg=row_bg, fg=s.muted).pack(side="left", padx=(4, 10))
+                    info_txt = f"{item.photo_path.name}\n相似度 {int(item.score * 100)}%  ·  方向 {item.orientation}"
+                    info_fg = "#1B6E41" if item.score >= 0.65 else ("#B45309" if item.score >= 0.45 else "#B91C1C")
+                else:
+                    tk.Label(rf, text="（空位/未匹配）", width=14, font=self._font(9), bg=row_bg, fg=s.muted).pack(side="left", padx=(4, 10))
+                    info_txt = "该底片格无对应照片"
+                    info_fg = s.muted
+
+                tk.Label(rf, text=info_txt, font=self._font(9), bg=row_bg, fg=info_fg, justify="left", anchor="w").pack(side="left", fill="x", expand=True)
+
+                swap_txt = "取消选中" if state["swap_idx"] == idx else ("与选中互换" if state["swap_idx"] is not None else "交换")
+                ClassicPillButton(rf, text=swap_txt, height=24, radius=5, parent_bg=row_bg, command=lambda i=idx: _toggle_swap(i)).pack(side="right", padx=(8, 0))
+                tk.Frame(inner, bg="#E6E9EE", height=1).pack(fill="x")
+
+        def _run_align():
+            if state["busy"]:
+                return
+            sp = state.get("sheet_path")
+            if not sp or not Path(sp).exists():
+                messagebox.showwarning("请先选择底片照", "请先点击「选择整页底片照」导入翻拍的整页底片图。", parent=dlg)
+                return
+            state["busy"] = True
+            status_var.set("正在切分底片页并反相识别，请稍候...")
+
+            r_cnt = max(1, min(12, int(rows_var.get())))
+            c_cnt = max(1, min(12, int(cols_var.get())))
+            f_mode = mode_map.get(mode_var.get(), "color_neg")
+            r_ord = row_ord_map.get(row_ord_var.get(), "top_to_bottom")
+            c_ord = col_ord_map.get(col_ord_var.get(), "left_to_right")
+
+            def _worker():
+                try:
+                    cells = slice_contact_sheet(
+                        Path(sp),
+                        rows=r_cnt,
+                        cols=c_cnt,
+                        row_order=r_ord,
+                        col_order=c_ord,
+                        film_mode=f_mode,
+                    )
+                    def _prog(cur: int, tot: int):
+                        dlg.after(0, lambda a=cur, b=tot: status_var.set(f"正在比对第 {a}/{b} 张冲扫照片（测试 8 种方向）..."))
+                    matches = match_photos_to_sheet(cells, photos, progress_cb=_prog)
+                    def _done():
+                        state["busy"] = False
+                        state["matches"] = matches
+                        state["swap_idx"] = None
+                        matched_cnt = sum(1 for m in matches if m.photo_path is not None)
+                        status_var.set(f"匹配完成：{matched_cnt}/{len(photos)} 张已按底片页对齐（点击「交换」可手动微调）。")
+                        _render_matches()
+                    dlg.after(0, _done)
+                except Exception as exc:
+                    dlg.after(0, lambda err=str(exc): (state.__setitem__("busy", False), status_var.set(f"对齐失败：{err}"), messagebox.showerror("对齐失败", err, parent=dlg)))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        ClassicPillButton(r2, text="开始智能对齐", variant="green", height=26, radius=6, parent_bg=s.surface, command=_run_align).pack(side="right")
+
+        # 底部操作条
+        foot = tk.Frame(dlg, bg=s.bg)
+        foot.pack(fill="x", padx=12, pady=(6, 10))
+        tk.Label(foot, textvariable=status_var, font=self._font(9), bg=s.bg, fg=s.muted, anchor="w").pack(side="left", fill="x", expand=True)
+
+        def _apply_order():
+            matches: list[SheetMatchItem] = state["matches"]
+            ordered = [m.photo_path.name for m in matches if m.photo_path is not None]
+            if not ordered:
+                messagebox.showwarning("暂无结果", "请先运行「开始智能对齐」。", parent=dlg)
+                return
+            save_album_frame_order(album_dir, ordered)
+            messagebox.showinfo(
+                "已应用底片顺序",
+                f"已将 {len(ordered)} 张照片的帧序写入 {ORDER_FILE_NAME}（未修改原文件名）。\n相册缩略图、逐帧拍摄笔记与 GPS 坐标现已按新顺序自动对齐！",
+                parent=dlg,
+            )
+            dlg.destroy()
+            self._refresh_view()
+
+        def _reset_order():
+            removed = clear_album_frame_order(album_dir)
+            messagebox.showinfo("已还原", "已清除自定义底片对齐排序，恢复按文件名自然排序。" if removed else "当前未启用自定义排序。", parent=dlg)
+            dlg.destroy()
+            self._refresh_view()
+
+        ClassicPillButton(foot, text="还原默认顺序", height=28, radius=6, parent_bg=s.bg, command=_reset_order).pack(side="right", padx=(6, 0))
+        ClassicPillButton(foot, text="应用排序到相册", variant="green", height=28, radius=6, parent_bg=s.bg, command=_apply_order).pack(side="right", padx=(6, 0))
 
     def _pick_dir_into(self, entry: tk.Entry):
         d = filedialog.askdirectory(title="选择本地成片总根目录")
