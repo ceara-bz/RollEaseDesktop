@@ -412,6 +412,38 @@ def test_review_v017_contracts():
                 }],
             })
             assert len(store.get_load_records()) == 0, "Soft-deleted roll must not resurrect on older sync!"
+
+            # V0.8.4 联动：films.productionDateMillis 双向往返 + 快速装填记录（filmId=0, expiryDateMillis=0）
+            store.merge_v4_dict({
+                "formatVersion": 4,
+                "cameras": [],
+                "films": [{
+                    "syncId": "film-prod-1",
+                    "name": "CineStill 400D",
+                    "format": "135",
+                    "storedDateMillis": 1766200000000,
+                    "expiryDateMillis": 1860800000000,
+                    "productionDateMillis": 1766000000000,
+                    "location": "冰箱",
+                    "updatedAtMillis": 1766200000000,
+                }],
+                "loadRecords": [{
+                    "id": 99,
+                    "syncId": "quick-load-99",
+                    "filmId": 0,
+                    "filmName": "Kodak UltraMax 400",
+                    "expiryDateMillis": 0,
+                    "loadedDateMillis": 1766200000000,
+                    "camera": "Nikon F3",
+                    "totalFrames": 36,
+                    "updatedAtMillis": 1766200000000,
+                }],
+            })
+            exported_v4 = store.build_v4_json_dict()
+            f_out = [x for x in exported_v4["films"] if x["syncId"] == "film-prod-1"][0]
+            assert f_out["productionDateMillis"] == 1766000000000, f_out
+            r_out = [x for x in exported_v4["loadRecords"] if x["syncId"] == "quick-load-99"][0]
+            assert r_out["filmId"] == 0 and r_out["expiryDateMillis"] == 0, r_out
         finally:
             store.conn.close()
 

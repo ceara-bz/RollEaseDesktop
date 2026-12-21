@@ -131,7 +131,8 @@ class DesktopStore:
                 addedAtMillis INTEGER NOT NULL,
                 status INTEGER NOT NULL DEFAULT 0,
                 purchasePrice REAL,
-                updatedAtMillis INTEGER NOT NULL
+                updatedAtMillis INTEGER NOT NULL,
+                productionDateMillis INTEGER
             );
 
             CREATE TABLE IF NOT EXISTS cameras (
@@ -217,6 +218,12 @@ class DesktopStore:
             try:
                 c.execute("ALTER TABLE frame_exif_logs ADD COLUMN updatedAtMillis INTEGER NOT NULL DEFAULT 0")
                 c.execute("UPDATE frame_exif_logs SET updatedAtMillis = timestampMs WHERE updatedAtMillis = 0")
+            except sqlite3.OperationalError:
+                pass
+        film_cols = {r["name"] for r in c.execute("PRAGMA table_info(films)").fetchall()}
+        if "productionDateMillis" not in film_cols:
+            try:
+                c.execute("ALTER TABLE films ADD COLUMN productionDateMillis INTEGER")
             except sqlite3.OperationalError:
                 pass
         self.conn.commit()
@@ -647,6 +654,7 @@ class DesktopStore:
                     "purchasePrice": f["purchasePrice"],
                     "syncId": f["syncId"],
                     "updatedAtMillis": f["updatedAtMillis"],
+                    "productionDateMillis": f.get("productionDateMillis"),
                 }
                 for idx, f in enumerate(films)
             ],
@@ -727,18 +735,21 @@ class DesktopStore:
         for f in data.get("films", []):
             sid = (f.get("syncId") or "").strip() or f"film-{f.get('id', 0)}-{f.get('addedAtMillis', 0)}"
             upd = int(f.get("updatedAtMillis") or f.get("addedAtMillis") or now_ms())
+            raw_prod = f.get("productionDateMillis")
+            prod_ms = int(raw_prod) if (raw_prod is not None and int(raw_prod) > 0) else None
             existing = cur.execute("SELECT updatedAtMillis FROM films WHERE syncId = ?", (sid,)).fetchone()
             if existing is None or upd >= existing["updatedAtMillis"]:
                 cur.execute(
                     """
                     INSERT INTO films(syncId, name, format, storedDateMillis, expiryDateMillis, location,
-                                      note, addedAtMillis, status, purchasePrice, updatedAtMillis)
-                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                      note, addedAtMillis, status, purchasePrice, updatedAtMillis, productionDateMillis)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(syncId) DO UPDATE SET
                         name=excluded.name, format=excluded.format, storedDateMillis=excluded.storedDateMillis,
                         expiryDateMillis=excluded.expiryDateMillis, location=excluded.location,
                         note=excluded.note, status=excluded.status, purchasePrice=excluded.purchasePrice,
-                        updatedAtMillis=excluded.updatedAtMillis
+                        updatedAtMillis=excluded.updatedAtMillis,
+                        productionDateMillis=excluded.productionDateMillis
                     """,
                     (
                         sid,
@@ -752,6 +763,7 @@ class DesktopStore:
                         int(f.get("status", 0)),
                         f.get("purchasePrice"),
                         upd,
+                        prod_ms,
                     ),
                 )
 
@@ -785,7 +797,7 @@ class DesktopStore:
                         sid,
                         int(r.get("filmId") or 0),
                         r["filmName"],
-                        int(r["expiryDateMillis"]),
+                        int(r.get("expiryDateMillis") or 0),
                         int(r["loadedDateMillis"]),
                         r.get("camera") or "",
                         finished,
@@ -852,7 +864,7 @@ class DesktopStore:
                         """,
                         (
                             r["filmName"],
-                            int(r["expiryDateMillis"]),
+                            int(r.get("expiryDateMillis") or 0),
                             int(r["loadedDateMillis"]),
                             r.get("camera") or "",
                             finished,
