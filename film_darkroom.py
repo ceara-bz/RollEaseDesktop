@@ -459,8 +459,11 @@ def _invert_color_negative(
     else:
         dmin = _estimate_film_base_linear(lin, params.border_trim_pct)
 
-    # 相对透射率 -> 相对光学密度（片基处 D=0；下限 1e-4 保留 16-bit 高密度高光细节）
-    trans = np.clip(lin / dmin[None, None, :], 1e-4, 1.0)
+    # 相对透射率 -> 相对光学密度（片基处 D=0；下限 1e-4 保留 16-bit 高密度高光细节）。
+    # 2026-12-24：上界不再 clip 到 1.0 —— 暗场在负片上常是「近片基的薄密度区」，lin 可能略高于
+    # 估算的 Dmin；旧代码把 trans clip 成 1 → density=0，再被 clip 到 0，门前暗部被压成同一纯黑
+    # （DSC_0562 ≤10 像素 11.3% vs PS 2.5%）。允许到 2.5×dmin，让 density 可以为负，保住暗部层次。
+    trans = np.clip(lin / dmin[None, None, :], 1e-4, 2.5)
     density = -np.log10(trans)
 
     # 阶段 3：原始 Bayer RAW 密度空间行归一化 3×3 传感器/染料串扰解混（每行和恒为 1.000）
@@ -470,7 +473,8 @@ def _invert_color_negative(
             [-0.12,  1.22, -0.10],
             [-0.04, -0.18,  1.22],
         ], dtype=np.float32)
-        density = np.maximum(0.0, density @ m_unmix.T)
+        # 同样不做 max(0, ...)：解混后的负密度携带着暗部（薄密度）层次。
+        density = density @ m_unmix.T
 
     # P1: 手动中性灰参考点白平衡（在密度空间将采样灰点的三通道对齐到其平均密度）
     if params.neutral_rgb is not None:
@@ -487,7 +491,7 @@ def _invert_color_negative(
     # 独立通道曝光（Channel Exposure）：在密度空间微调 R/G/B 平衡
     if abs(params.exp_r) > 1e-4 or abs(params.exp_g) > 1e-4 or abs(params.exp_b) > 1e-4:
         exp_shift = np.array([params.exp_r, params.exp_g, params.exp_b], dtype=np.float32) * 0.45
-        density = np.maximum(0.0, density + exp_shift[None, None, :])
+        density = density + exp_shift[None, None, :]
 
     # 确定有效画幅 ROI（手动框选 analysis_box 优先；否则自动识别白灯箱/黑片夹/齿孔内侧的有效曝光画幅）
     h_im, w_im = density.shape[:2]
@@ -569,8 +573,10 @@ def _invert_color_negative(
     # n=1.25 时恰好 t=1.0；导数 1-2(n-knee) 在 0.75..1.25 恒 ≥0 → 单调、无硬平台。
     # 三通道共用同一个单调映射（不是逐通道自动色阶），中性灰仍严格中性。
     n_pos = np.clip(norm_g, 0.0, 1.25).astype(np.float32)
-    # 2026-12-24 自动曝光托底：对明显偏暗的图（画面中位 luma < 0.43，如 DSC_0609 的 0.41）
-    # 三通道一起抬到 0.55；不改变通道差（不偏色）。不设全局中位锚点（会让已对齐的 3 张过曝）。
+    # 2026-12-24 自动曝光托底：对明显偏暗且有中间调的图（画面中位 luma 0.35~0.43）
+    # 三通道一起抬到 0.55；不改变通道差（不偏色）。不设全局中位锚点（会让已对齐的图过曝）。
+    # 注：去掉负密度裁切后，本批 4 张的中位已升到约 0.50~0.62，均不在此区间（不触发）；
+    # 这段只作为极端偏暗照片的兜底保留。
     if n_pos.ndim == 3 and n_pos.shape[0] > 0 and n_pos.shape[1] > 0:
         roi_luma = (
             0.2126 * n_pos[py0:py1, px0:px1, 0]

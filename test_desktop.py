@@ -667,6 +667,21 @@ def test_film_darkroom_engine():
     ff_box = detect_inner_frame_box(ff_lin, np.array([0.105, 0.12, 0.04], dtype=np.float32))
     assert ff_box == (0.05, 0.05, 0.95, 0.95), ff_box
 
+    # 2b4. 暗部薄密度层次回归（2026-12-24 DSC_0562 门前暗部丢失）：Dmin 之上的暗部透射率
+    # （lin 略高于 dmin，负片上是近片基的薄密度区）旧代码被 trans clip 成 1 → density 0 → 同一纯黑。
+    # 现在必须逐级可辨（单调整段），不能全部压成 0。
+    sh_lin = np.zeros((100, 160, 3), dtype=np.float32)
+    sh_lin[:, :, :] = dmin_lin
+    for i, factor in enumerate(np.array([1.00, 1.02, 1.04, 1.06, 1.09, 1.12], dtype=np.float32)):
+        sh_lin[20:80, 20 + i * 22: 20 + i * 22 + 18] = dmin_lin * factor
+    sh_im = Image.fromarray(np.round(_linear_to_srgb(sh_lin) * 255.0).astype(np.uint8), mode="RGB")
+    sh_base = tuple(float(v) for v in np.round(_linear_to_srgb(dmin_lin) * 255.0))
+    sh_out = np.asarray(develop_image(sh_im, DarkroomParams(
+        film_mode="color_neg", base_rgb=sh_base, border_trim_pct=0.0)))
+    sh_vals = [float(sh_out[50, 20 + i * 22 + 8].mean()) for i in range(6)]
+    assert all(b < a - 3.0 for a, b in zip(sh_vals, sh_vals[1:])), f"近片基暗部层次被压平: {sh_vals}"
+    assert len({round(v) for v in sh_vals}) >= 5, sh_vals
+
     # 2c. P1 中灰吸管白平衡验证：故意给灰阶加蓝色偏，用中灰吸管校正后恢复 R≈G≈B
     cast_lin = wedge_lin.copy()
     cast_lin[12:88, 18:142, 2] *= 0.65  # 蓝通道透射偏低 -> 正片偏蓝
