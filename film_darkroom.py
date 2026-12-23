@@ -550,29 +550,15 @@ def _invert_color_negative(
     else:
         norm_g = norm
 
-    # 阶段 5B：Boyack-Juenger 自动曝光锚点 + 相纸打印密度双 Softplus 膝部 H&D 曲线（NegPy §3）
-    # 中灰段严格对数直线（拉开天空与地面层次），仅在高光/暗部两端用独立 Softplus 膝部平滑收敛
-    l_cells = 0.299 * norm_cells[:, 0] + 0.587 * norm_cells[:, 1] + 0.114 * norm_cells[:, 2]
-    p5_l = float(np.percentile(l_cells, 5.0))
-    p95_l = float(np.percentile(l_cells, 95.0))
-    m_tone = 0.5 * (float(np.mean(l_cells)) + 0.5 * (p5_l + p95_l))
-    x0 = float(np.clip(0.46 + 0.20 * (m_tone - 0.46), 0.34, 0.58))
-
-    z_ref = 0.72        # 标准相纸中灰打印密度 (10^-0.72 ≈ 0.19 线性光 ≈ 122 sRGB)
-    k_slope = 2.55      # 标准 RA-4 2 号相纸反差斜率
-    d_min_paper = 0.045 # 相纸白场基准 (10^-0.045 ≈ 0.90 线性光 ≈ 243 sRGB，绝不炸白)
-    d_max_paper = 2.30  # 相纸黑场基准
-    a_hl = 3.2          # 高光柔肩锐度
-    a_sh = 6.0          # 暗部实黑趾部锐度
-
-    v = z_ref - k_slope * (norm_g - x0)
-    v1 = d_min_paper + np.logaddexp(0.0, a_hl * (v - d_min_paper)) / a_hl
-    d_print = d_max_paper - np.logaddexp(0.0, a_sh * (d_max_paper - v1)) / a_sh
-
-    t_b = float(10.0 ** (-d_max_paper))
-    i_lin = np.power(10.0, -d_print).astype(np.float32)
-    i_lin = np.clip((i_lin - t_b) / (1.0 - t_b), 0.0, 1.0)
-    out_srgb = _linear_to_srgb(i_lin)
+    # 阶段 5B：密度归一化值 → sRGB 的单调影调曲线 + 高光二次肩（Highlight-preserving roll-off）
+    # 2026-12-24：此前相纸双 Softplus（d_min_paper=0.045）在 norm > ~0.74 就全部到达白点，
+    # 把户外高光的天空/路面钉成同一个 243 平台 —— 通道差被压没（天空蓝丢成灰白）。
+    # 改为：中间调近似 1:1；从 knee=0.75 起用 t = n - (n-knee)^2 的高光肩平滑压缩，
+    # n=1.25 时恰好 t=1.0；导数 1-2(n-knee) 在 0.75..1.25 恒 ≥0 → 单调、无硬平台。
+    # 三通道共用同一个单调映射（不是逐通道自动色阶），中性灰仍严格中性。
+    n_pos = np.clip(norm_g, 0.0, 1.25).astype(np.float32)
+    over_hi = np.maximum(0.0, n_pos - 0.75)
+    out_srgb = np.clip(n_pos - over_hi * over_hi, 0.0, 1.0).astype(np.float32)
 
     # 保留白齿孔模式：在框选画面外检测直透灯箱背光的齿孔区域，渲染为清晰洁白齿孔（不与黑片基融为一体）
     if params.keep_sprockets:

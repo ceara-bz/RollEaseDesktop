@@ -641,6 +641,21 @@ def test_film_darkroom_engine():
         assert int(px_m.max() - px_m.min()) <= 3, f"手动去色罩灰阶偏色: {px_m}"
         assert int(np.abs(px_a - px_m).max()) <= 3, f"自动与手动片基不一致: {px_a} vs {px_m}"
 
+    # 2b2. 高光层次回归（2026-12-24 P9100126 修复）：旧相纸双 Softplus 会把 norm>~0.74
+    # 的高光全部钉在同一个 243/255 平台（天空蓝色与路面层次被压平）。合成底片高密度端
+    # 连续 9 级灰阶必须逐级递增、不能出现多级落在同一白点的平台。
+    hi_fac = np.array([0.55, 0.40, 0.28, 0.20, 0.14, 0.10, 0.07, 0.05, 0.035], dtype=np.float32)
+    hi_lin = np.zeros((100, 160, 3), dtype=np.float32)
+    hi_lin[:, :, :] = dmin_lin
+    for i, factor in enumerate(hi_fac):
+        hi_lin[12:88, 18 + i * 13: 18 + i * 13 + 12] = dmin_lin * factor
+    hi_im = Image.fromarray(np.round(_linear_to_srgb(hi_lin) * 255.0).astype(np.uint8), mode="RGB")
+    hi_out = np.asarray(develop_image(hi_im, DarkroomParams(
+        film_mode="color_neg", base_rgb=manual_base, border_trim_pct=0.0)))
+    hi_vals = [float(hi_out[50, 18 + i * 13 + 6].mean()) for i in range(len(hi_fac))]
+    assert all(b > a + 5.0 for a, b in zip(hi_vals[-5:-1], hi_vals[-4:])), f"高光层次被压平: {hi_vals}"
+    assert len({round(v) for v in hi_vals}) >= 8, hi_vals
+
     # 2c. P1 中灰吸管白平衡验证：故意给灰阶加蓝色偏，用中灰吸管校正后恢复 R≈G≈B
     cast_lin = wedge_lin.copy()
     cast_lin[12:88, 18:142, 2] *= 0.65  # 蓝通道透射偏低 -> 正片偏蓝
