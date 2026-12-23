@@ -450,17 +450,24 @@ class RollEaseDesktopApp(tk.Tk):
         )
 
     def _build_menu(self):
+        """原生菜单（2026-12-24 合并为 5 项）：文件 / 编辑 / 视图 / 工具 / 帮助。
+
+        旧版有 文件/编辑/视图/文件夹/图片/工具/中英/帮助 8 项，且「导入」「GPS」「旋转」等
+        在多个顶级菜单中重复。现在把 文件夹、图片、语言 分别并进 文件/视图/帮助，只留 5 个顶级。
+        """
         menubar = tk.Menu(self)
 
         m_file = tk.Menu(menubar, tearoff=0)
         m_file.add_command(label="导入本地照片文件夹...", command=self._import_local_photo_folder)
         m_file.add_command(label="关联当前卷本地文件夹...", command=self._action_link_current_roll)
+        m_file.add_command(label="编辑当前卷信息...", command=self._action_edit_current_roll_meta)
+        m_file.add_command(label="在资源管理器中打开当前卷目录", command=self._action_open_current_folder)
         m_file.add_separator()
         m_file.add_command(label="导入手机拍摄信息 (JSON)...", command=self._import_json_file)
         m_file.add_command(label="导出 Sync v4 JSON...", command=self._export_json_file)
         m_file.add_separator()
         m_file.add_command(label="退出", command=self._on_close)
-        menubar.add_cascade(label="文件(F)", menu=m_file)
+        menubar.add_cascade(label="文件", menu=m_file)
 
         m_edit = tk.Menu(menubar, tearoff=0)
         m_edit.add_command(label="全选当前卷照片 (Ctrl+A)", command=self._select_all_current_photos)
@@ -469,7 +476,11 @@ class RollEaseDesktopApp(tk.Tk):
         m_edit.add_command(label="星标 / 取消星标 (S)", command=self._shortcut_star_selected)
         m_edit.add_command(label="顺时针旋转 90° (R)", command=lambda: self._shortcut_rotate_selected(90))
         m_edit.add_command(label="逆时针旋转 90°", command=lambda: self._shortcut_rotate_selected(-90))
-        menubar.add_cascade(label="编辑(E)", menu=m_edit)
+        m_edit.add_separator()
+        m_edit.add_command(label="编辑当前帧拍摄参数/笔记...", command=self._action_edit_current_frame_note)
+        m_edit.add_command(label="编辑本帧 GPS...", command=self._edit_selected_tray_gps)
+        m_edit.add_command(label="在地图中查看 GPS", command=self._open_selected_tray_map)
+        menubar.add_cascade(label="编辑", menu=m_edit)
 
         m_view = tk.Menu(menubar, tearoff=0)
         m_view.add_command(label="大图平铺（默认）", command=lambda: self._set_view_mode("grid"))
@@ -490,22 +501,10 @@ class RollEaseDesktopApp(tk.Tk):
         m_view.add_command(label="胶卷库存", command=lambda: self._switch_tab("stock"))
         m_view.add_command(label="我的相机库", command=lambda: self._switch_tab("cameras"))
         m_view.add_command(label="局域网扫码同步", command=lambda: self._switch_tab("sync"))
-        menubar.add_cascade(label="视图(V)", menu=m_view)
-
-        m_folder = tk.Menu(menubar, tearoff=0)
-        m_folder.add_command(label="导入本地照片文件夹...", command=self._import_local_photo_folder)
-        m_folder.add_command(label="关联当前卷本地文件夹...", command=self._action_link_current_roll)
-        m_folder.add_command(label="编辑当前卷信息...", command=self._action_edit_current_roll_meta)
-        m_folder.add_command(label="在资源管理器中打开当前卷目录", command=self._action_open_current_folder)
-        menubar.add_cascade(label="文件夹(O)", menu=m_folder)
-
-        m_photo = tk.Menu(menubar, tearoff=0)
-        m_photo.add_command(label="适应窗口 (Ctrl+0)", command=lambda: self._shortcut_zoom_canvas("fit"))
-        m_photo.add_command(label="100% 原始像素 (Ctrl+1)", command=lambda: self._shortcut_zoom_canvas("100"))
-        m_photo.add_separator()
-        m_photo.add_command(label="编辑本帧 GPS...", command=self._edit_selected_tray_gps)
-        m_photo.add_command(label="在地图中查看 GPS", command=self._open_selected_tray_map)
-        menubar.add_cascade(label="图片(P)", menu=m_photo)
+        m_view.add_separator()
+        m_view.add_command(label="适应窗口 (Ctrl+0)", command=lambda: self._shortcut_zoom_canvas("fit"))
+        m_view.add_command(label="100% 原始像素 (Ctrl+1)", command=lambda: self._shortcut_zoom_canvas("100"))
+        menubar.add_cascade(label="视图", menu=m_view)
 
         m_tools = tk.Menu(menubar, tearoff=0)
         m_tools.add_command(label="手动写入当前卷 EXIF + GPS", command=self._action_write_current_exif)
@@ -517,18 +516,17 @@ class RollEaseDesktopApp(tk.Tk):
         m_tools.add_separator()
         m_tools.add_command(label="导出整卷 35mm 接触印样...", command=self._action_export_contact_sheet_current)
         m_tools.add_command(label="导出精选 / EXIF 参数白边卡...", command=self._action_export_exif_cards_current)
-        m_tools.add_command(label="编辑当前帧拍摄参数/笔记...", command=self._action_edit_current_frame_note)
-        menubar.add_cascade(label="工具(T)", menu=m_tools)
-
-        m_lang = tk.Menu(menubar, tearoff=0)
-        m_lang.add_command(label="简体中文 (zh-CN)", command=lambda: self._set_ui_lang(LANG_ZH))
-        m_lang.add_command(label="English (en-US)", command=lambda: self._set_ui_lang(LANG_EN))
-        menubar.add_cascade(label=tr(self.ui_lang, "lang_switch_btn", "🌐 中/EN"), menu=m_lang)
+        menubar.add_cascade(label="工具", menu=m_tools)
 
         m_help = tk.Menu(menubar, tearoff=0)
         m_help.add_command(label="快捷键速查...", command=self._show_shortcuts_help)
         m_help.add_command(label=f"关于 RollEase Desktop ({APP_VERSION})...", command=self._show_about_dialog)
-        menubar.add_cascade(label="帮助(H)", menu=m_help)
+        m_help.add_separator()
+        m_lang = tk.Menu(m_help, tearoff=0)
+        m_lang.add_command(label="简体中文 (zh-CN)", command=lambda: self._set_ui_lang(LANG_ZH))
+        m_lang.add_command(label="English (en-US)", command=lambda: self._set_ui_lang(LANG_EN))
+        m_help.add_cascade(label="语言 / Language", menu=m_lang)
+        menubar.add_cascade(label="帮助", menu=m_help)
 
         self.config(menu=menubar)
         self.bind("<Control-a>", lambda _e: self._select_all_current_photos() if not isinstance(self.focus_get(), tk.Entry) else None)
@@ -822,7 +820,12 @@ class RollEaseDesktopApp(tk.Tk):
         self._build_classic_left_tree()
 
     def _populate_top_bar(self):
-        """统一小/中/大三档缩放的顶栏：等高按钮 + 等大图标 + 大热区快捷过滤器 + 实时搜索框。"""
+        """合并后的紧凑顶栏：导入▾ | 视图模式(大图/分栏/单图) | 筛选▾ | 搜索。
+
+        2026-12-24：旧顶栏在 1280 宽下塞了 导入照片/扫码同步/视图3段/字号3段/4个筛选/搜索，
+        最右的「已关联」会被搜索框挤掉。现在把 4 个筛选收进带数量的「筛选▾」，导入/同步/JSON
+        收进「导入▾」，字号三档收进 视图→界面字号大小，只留必要入口。
+        """
         s = self.skin
         for w in self.top_bar.winfo_children():
             w.destroy()
@@ -830,18 +833,23 @@ class RollEaseDesktopApp(tk.Tk):
         bar_h = self._px(29)
         ic_sz = self._px(16)
 
-        ClassicPillButton(
-            self.top_bar, text="导入照片", icon=self.assets.get_classic_icon("roll_folder", ic_sz),
-            variant="silver", command=self._import_local_photo_folder, height=bar_h, radius=6,
-            font=self._font(9, "bold"), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(0, 4), pady=3)
+        def _open_import_menu():
+            menu = tk.Menu(self, tearoff=0)
+            menu.add_command(label="导入本地照片文件夹...", command=self._import_local_photo_folder)
+            menu.add_command(label="关联当前卷本地文件夹...", command=self._action_link_current_roll)
+            menu.add_separator()
+            menu.add_command(label="导入手机拍摄信息 (JSON)...", command=self._import_json_file)
+            menu.add_command(label="导入 GPX 轨迹...", command=self._action_import_gpx_current)
+            menu.add_command(label="导入手机 CSV...", command=self._action_import_csv_current)
+            menu.add_separator()
+            menu.add_command(label="局域网扫码同步（手机绑定）", command=lambda: self._switch_tab("sync"))
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
 
         ClassicPillButton(
-            self.top_bar, text="扫码同步", icon=self.assets.get_classic_icon("sync", ic_sz),
-            variant="blue" if self.current_tab == "sync" else "silver",
-            command=lambda: self._switch_tab("sync"), height=bar_h, radius=6,
-            font=self._font(9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(0, 6), pady=3)
+            self.top_bar, text="导入 ▾", icon=self.assets.get_classic_icon("roll_folder", ic_sz),
+            variant="silver", command=_open_import_menu, height=bar_h, radius=6,
+            font=self._font(9, "bold"), parent_bg=s.chrome_bg,
+        ).pack(side="left", padx=(0, 4), pady=3)
 
         tk.Frame(self.top_bar, bg=s.border, width=1, height=self._px(22)).pack(side="left", padx=(0, 6), pady=6)
 
@@ -858,17 +866,34 @@ class RollEaseDesktopApp(tk.Tk):
             parent_bg=s.chrome_bg,
         ).pack(side="left", pady=3)
 
-        ClassicSegmentedBar(
-            self.top_bar,
-            items=[
-                ("small", "小", None, self.ui_scale == "small", lambda: self._set_ui_scale("small")),
-                ("medium", "中", None, self.ui_scale == "medium", lambda: self._set_ui_scale("medium")),
-                ("large", "大", None, self.ui_scale == "large", lambda: self._set_ui_scale("large")),
-            ],
-            height=bar_h,
-            radius=6,
-            font=self._font(9),
-            parent_bg=s.chrome_bg,
+        def _clear_all_filters():
+            self._filter_only_starred = False
+            self._filter_only_gps = False
+            self._filter_only_notes = False
+            self._filter_only_linked = False
+            self._populate_top_bar()
+            self._refresh_view()
+
+        def _open_filter_menu():
+            menu = tk.Menu(self, tearoff=0)
+            for f_label, f_on, f_toggle in (
+                ("仅看星标照片", self._filter_only_starred, self._toggle_filter_starred),
+                ("仅看含 GPS 坐标", self._filter_only_gps, self._toggle_filter_gps),
+                ("仅看含拍摄笔记", self._filter_only_notes, self._toggle_filter_notes),
+                ("仅看已关联目录", self._filter_only_linked, self._toggle_filter_linked),
+            ):
+                menu.add_command(label=(("✓ " if f_on else "    ") + f_label), command=f_toggle)
+            menu.add_separator()
+            menu.add_command(label="清除全部筛选", command=_clear_all_filters)
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+
+        active_filters = sum(bool(x) for x in (
+            self._filter_only_starred, self._filter_only_gps, self._filter_only_notes, self._filter_only_linked
+        ))
+        ClassicPillButton(
+            self.top_bar, text=(f"筛选 ({active_filters}) ▾" if active_filters else "筛选 ▾"),
+            variant=("blue" if active_filters else "silver"), command=_open_filter_menu,
+            height=bar_h, radius=6, font=self._font(9), parent_bg=s.chrome_bg,
         ).pack(side="left", padx=(6, 0), pady=3)
 
         # 右侧最右：蓝框实时搜索框（等比缩放放大镜）
@@ -881,21 +906,6 @@ class RollEaseDesktopApp(tk.Tk):
         ent.pack(side="left")
         ent.bind("<Return>", lambda _e: self._apply_search_filter())
         self._search_entry = ent
-
-        # 紧邻搜索框左侧：与顶栏完全等高的大热区快捷过滤器（图标 + 标签，一键过滤）
-        ClassicFilterBar(
-            self.top_bar,
-            items=[
-                ("star", "仅看星标照片", self._filter_only_starred, self._toggle_filter_starred),
-                ("gps", "仅看含 GPS 坐标", self._filter_only_gps, self._toggle_filter_gps),
-                ("notes", "仅看含拍摄笔记", self._filter_only_notes, self._toggle_filter_notes),
-                ("linked", "仅看已关联目录", self._filter_only_linked, self._toggle_filter_linked),
-            ],
-            parent_bg=s.chrome_bg,
-            height=bar_h,
-            icon_size=self._px(14),
-            font=self._font(8),
-        ).pack(side="right", padx=(6, 2), pady=3)
 
     def _on_search_changed(self):
         if self._search_debounce_job is not None:

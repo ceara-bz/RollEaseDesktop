@@ -475,6 +475,10 @@ def test_ui_zoom_pan_and_zero_flash():
             # 1. 默认视图为全宽白底平铺，无顶栏裁切，左栏切换标签页就地复用
             assert win.view_mode == "grid"
             assert win.top_bar.winfo_reqheight() >= 40
+            menu_w = win.nametowidget(win.cget("menu"))
+            top_labels = [menu_w.entrycget(i, "label") for i in range(1, menu_w.index("end") + 1)]
+            assert top_labels == ["文件", "编辑", "视图", "工具", "帮助"], top_labels
+            assert len(win.top_bar.winfo_children()) == 5, len(win.top_bar.winfo_children())
             first_row = win._left_row_registry[0][2]
             for tab in ("gps", "stock", "cameras", "sync", "albums"):
                 win._switch_tab(tab)
