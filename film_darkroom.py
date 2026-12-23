@@ -52,7 +52,7 @@ class DarkroomParams:
     shadows: float = 0.0          # -50 .. +50
     temperature: float = 0.0      # -50 (冷蓝) .. +50 (暖黄)
     tint: float = 0.0             # -50 (偏绿) .. +50 (偏品红)
-    saturation: float = 0.0       # -50 .. +50
+    saturation: float = 6.0       # -50 .. +50；默认 6 → 1.12× 饱和（2026-12-24 PS 观感对齐）
     # 几何变换（非破坏性，导出同步生效）
     rotate_deg: float = 0.0       # 任意角度（支持 90° 旋转 + ±5° 精细拉直）
     flip_h: bool = False
@@ -590,6 +590,11 @@ def _invert_color_negative(
     over_hi = np.maximum(0.0, n_pos - 0.75)
     out_srgb = np.clip(n_pos - over_hi * over_hi, 0.0, 1.0).astype(np.float32)
 
+    # 2026-12-24 默认观感对齐 PS：sRGB 输出 mild gamma 1.13，把去裁切后偏亮的中间调整体降约 8%
+    # （DSC_0562 mean 141.5→130.1，PS 131.3；p50 158→…；高光 1.0 仍保持 1.0）。
+    # 低于 1.0 的白点/高光不损失（1^1.13=1）；不影响黑位（0→0）。
+    out_srgb = np.power(np.clip(out_srgb, 0.0, 1.0), 1.13).astype(np.float32)
+
     # 保留白齿孔模式：在框选画面外检测直透灯箱背光的齿孔区域，渲染为清晰洁白齿孔（不与黑片基融为一体）
     if params.keep_sprockets:
         outer_mask = np.ones((h_im, w_im), dtype=bool)
@@ -855,11 +860,27 @@ def develop_image(pil_im: Image.Image, params: DarkroomParams) -> Image.Image:
     return apply_geometry(out_im, params)
 
 
+_SRGB_ICC_CACHE: bytes | None = None
+
+
+def _srgb_icc_profile_bytes() -> bytes | None:
+    """返回标准 sRGB ICC（Pillow ImageCms 生成，约 588 字节）；环境缺 littlecms 时返回 None。"""
+    global _SRGB_ICC_CACHE
+    if _SRGB_ICC_CACHE is None:
+        try:
+            from PIL import ImageCms
+            prof = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+            _SRGB_ICC_CACHE = prof.tobytes()
+        except Exception:
+            _SRGB_ICC_CACHE = b""
+    return _SRGB_ICC_CACHE or None
+
+
 def batch_develop_photos(
     photo_paths: list[Path],
     params: DarkroomParams,
     out_dir: Path,
-    quality: int = 94,
+    quality: int = 90,
     on_progress: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> list[Path]:
@@ -882,7 +903,10 @@ def batch_develop_photos(
         dst = out_dir / f"{src.stem}_dev.jpg"
         if on_progress:
             on_progress(idx - 1, total, f"正在保存高清正片：{dst.name} ...")
-        developed.save(dst, "JPEG", quality=quality, subsampling=0)
+        # 2026-12-24：quality 94→90（肉眼几乎无损，体积明显更小）；嵌 sRGB ICC + 300dpi，
+        # 与 Photoshop/Grain2Pixel 导出一致（未标 ICC 的 JPEG 在色彩管理软件里解释不确定）。
+        developed.save(dst, "JPEG", quality=quality, subsampling=0,
+                       icc_profile=_srgb_icc_profile_bytes(), dpi=(300, 300))
         outputs.append(dst)
         if on_progress:
             on_progress(idx, total, f"已完成 {idx}/{total}：{dst.name}")

@@ -709,6 +709,9 @@ def test_film_darkroom_engine():
         neg_im.save(p1, "JPEG")
         outs = batch_develop_photos([p1], DarkroomParams(film_mode="color_neg", border_trim_pct=0.0), tmp / "developed")
         assert len(outs) == 1 and outs[0].exists() and p1.exists()
+        with Image.open(outs[0]) as out_meta:
+            assert out_meta.info.get("icc_profile"), "批量导出 JPEG 未嵌 sRGB ICC"
+            assert tuple(out_meta.info.get("dpi", (0, 0)))[:2] == (300, 300), out_meta.info.get("dpi")
 
 
 def test_note_embedded_gps_and_contact_sheet_matcher():
