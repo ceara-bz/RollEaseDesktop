@@ -308,6 +308,18 @@ def detect_inner_frame_box(lin: np.ndarray, dmin: np.ndarray | None = None) -> t
 
     active = ~(is_bed | is_holder | is_rebate)
 
+    # 2026-12-24：满幅无边框底片（如本批 Nikon NEF 4096×... 翻拍）没有白灯箱/黑片夹/橙色片边，
+    # 上面按「最大连续 active 投影」会把画面内部的亮暗分区当成边框，切出局部 ROI（0562/0595/0609 均误切）。
+    # 外圈 5% 环带若仍是有效画面（active 占比 >60%），说明没有可剔的边框 → 回退略内缩整幅做统计。
+    # 对比：有片边的 ORF 环带 active 仅约 21%，不会触发。
+    ring = np.ones((sh, sw), dtype=bool)
+    ry = max(1, int(sh * 0.05))
+    rx = max(1, int(sw * 0.05))
+    ring[ry : sh - ry, rx : sw - rx] = False
+    ring_active = float(active[ring].mean()) if bool(ring.any()) else 1.0
+    if ring_active > 0.60:
+        return (0.05, 0.05, 0.95, 0.95)
+
     def _longest_run(mask_1d: np.ndarray) -> tuple[int, int]:
         best_s, best_e = 0, 0
         cur_s = -1
@@ -557,6 +569,18 @@ def _invert_color_negative(
     # n=1.25 时恰好 t=1.0；导数 1-2(n-knee) 在 0.75..1.25 恒 ≥0 → 单调、无硬平台。
     # 三通道共用同一个单调映射（不是逐通道自动色阶），中性灰仍严格中性。
     n_pos = np.clip(norm_g, 0.0, 1.25).astype(np.float32)
+    # 2026-12-24 自动曝光托底：对明显偏暗的图（画面中位 luma < 0.43，如 DSC_0609 的 0.41）
+    # 三通道一起抬到 0.55；不改变通道差（不偏色）。不设全局中位锚点（会让已对齐的 3 张过曝）。
+    if n_pos.ndim == 3 and n_pos.shape[0] > 0 and n_pos.shape[1] > 0:
+        roi_luma = (
+            0.2126 * n_pos[py0:py1, px0:px1, 0]
+            + 0.7152 * n_pos[py0:py1, px0:px1, 1]
+            + 0.0722 * n_pos[py0:py1, px0:px1, 2]
+        )
+        mid_luma = float(np.median(roi_luma)) if roi_luma.size else 0.5
+        # 下界 0.35：纯黑边/高反差合成图（中位 0~0.18）不触发；只托底有真实中间调的偏暗照片。
+        if 0.35 < mid_luma < 0.43:
+            n_pos = np.clip(n_pos + (0.55 - mid_luma), 0.0, 1.25).astype(np.float32)
     over_hi = np.maximum(0.0, n_pos - 0.75)
     out_srgb = np.clip(n_pos - over_hi * over_hi, 0.0, 1.0).astype(np.float32)
 

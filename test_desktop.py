@@ -597,6 +597,7 @@ def test_film_darkroom_engine():
     from film_darkroom import (
         DarkroomParams,
         batch_develop_photos,
+        detect_inner_frame_box,
         develop_image,
         sample_film_base_from_point,
     )
@@ -655,6 +656,16 @@ def test_film_darkroom_engine():
     hi_vals = [float(hi_out[50, 18 + i * 13 + 6].mean()) for i in range(len(hi_fac))]
     assert all(b > a + 5.0 for a, b in zip(hi_vals[-5:-1], hi_vals[-4:])), f"高光层次被压平: {hi_vals}"
     assert len({round(v) for v in hi_vals}) >= 8, hi_vals
+
+    # 2b3. 满幅无边框回退（2026-12-24）：无白灯箱/片边的 NEF 满幅翻拍，外圈 active 占比高，
+    # 不能再按最大连续投影切局部框（会误把画面内部当边框）；应回退为略内缩整幅。
+    yy, xx = np.mgrid[0:100, 0:150]
+    ff_lin = np.zeros((100, 150, 3), dtype=np.float32)
+    ff_lin[:, :, 0] = 0.18 + 0.08 * xx / 150.0
+    ff_lin[:, :, 1] = 0.14 + 0.05 * yy / 100.0
+    ff_lin[:, :, 2] = 0.055 + 0.02 * xx / 150.0
+    ff_box = detect_inner_frame_box(ff_lin, np.array([0.105, 0.12, 0.04], dtype=np.float32))
+    assert ff_box == (0.05, 0.05, 0.95, 0.95), ff_box
 
     # 2c. P1 中灰吸管白平衡验证：故意给灰阶加蓝色偏，用中灰吸管校正后恢复 R≈G≈B
     cast_lin = wedge_lin.copy()
