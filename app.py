@@ -100,6 +100,9 @@ from sync_store import (
 )
 
 CLASSIC_ICON_DIR = Path(__file__).resolve().parent / "assets" / "classic"
+# 2026-12-24：相册分栏/全屏看图的预览边长。旧的历史行为是 _get_base_preview_pil 统一缩到 640，
+# 看大图偏糊；这里单独给看图档位 1920，缩略图仍用 640 基图。暗房滑条 fast proxy(480) 与此无关。
+VIEWER_PREVIEW_MAX_SIDE = 1920
 
 
 def fmt_date(ms: int | None) -> str:
@@ -235,7 +238,9 @@ class RollEaseDesktopApp(tk.Tk):
         self._full_zoom: float = 0.0  # 0.0 = 适应窗口；>0 = 实际倍率（1.0 / 1.5 / 2.0）
         self._filmstrip_refs: list[ImageTk.PhotoImage] = []
         self._collapsed_sections: set[str] = set()
-        self._preview_pil_cache: OrderedDict[tuple[str, int, int], Image.Image] = OrderedDict()
+        self._preview_pil_cache: OrderedDict[tuple[str, int, int, int], Image.Image] = OrderedDict()
+        self._viewer_pil_cache: OrderedDict[tuple[str, int, int, int], Image.Image] = OrderedDict()
+        self._orig_dims_cache: dict[tuple[str, int], tuple[int, int]] = {}
         self._thumb_cache: OrderedDict[tuple[str, int, int, int, int], ImageTk.PhotoImage] = OrderedDict()
         self._active_grid_resize_cb = None
         self._active_refresh_single_cb = None
@@ -1012,10 +1017,10 @@ class RollEaseDesktopApp(tk.Tk):
         cv.bind("<Enter>", lambda _e, c=cv: setattr(self, "_active_wheel_canvas", c))
         cv.bind("<Leave>", lambda _e, c=cv: setattr(self, "_active_wheel_canvas", None) if self._active_wheel_canvas is c else None)
 
-    def _load_preview_pil(self, path: Path, rot_override: int | None = None) -> Image.Image:
+    def _load_preview_pil(self, path: Path, rot_override: int | None = None, max_side: int = 1200) -> Image.Image:
         """应用 EXIF 方向校正 + 非破坏性旋转缓存（兼容奥林巴斯 ORF / 哈苏 FFF 等主流相机 RAW；支持后台线程传入 rot_override 避免跨线程读 SQLite）。"""
         if path.suffix.lower() in RAW_EXTS:
-            im = load_scan_image(path, max_side=1200)
+            im = load_scan_image(path, max_side=max(1200, int(max_side)))
         else:
             with Image.open(path) as raw:
                 im = ImageOps.exif_transpose(raw).copy()
@@ -1024,7 +1029,30 @@ class RollEaseDesktopApp(tk.Tk):
             im = im.rotate(-deg, expand=True)
         return im
 
-    def _prefetch_neighbor_previews(self, photos: list[Path], frame_no: int):
+    def _get_original_image_dims(self, path: Path) -> tuple[int, int] | None:
+        """原图尺寸（不是预览尺寸）：JPEG/PNG/TIFF 读 header；RAW 用 rawpy.sizes；按文件 mtime 缓存。"""
+        try:
+            key_str = str(path.resolve()).lower()
+            mtime_ns = int(path.stat().st_mtime_ns)
+            ck = (key_str, mtime_ns)
+            cached = self._orig_dims_cache.get(ck)
+            if cached is not None:
+                return cached
+            if path.suffix.lower() in RAW_EXTS:
+                import rawpy
+                with rawpy.imread(str(path)) as raw:
+                    w, h = int(raw.sizes.width), int(raw.sizes.height)
+            else:
+                with Image.open(path) as im0:
+                    w, h = int(im0.width), int(im0.height)
+                    if int(im0.getexif().get(274, 1) or 1) in (5, 6, 7, 8):
+                        w, h = h, w
+            self._orig_dims_cache[ck] = (w, h)
+            return (w, h)
+        except Exception:
+            return None
+
+    def _prefetch_neighbor_previews(self, photos: list[Path], frame_no: int, max_side: int = 640):
         """主线程先读取旋转表，再由后台线程预热相邻 1 张照片的预览缓存（线程安全，零 SQLite 跨线程异常）。"""
         rotations = self.store.get_photo_rotations()
         neighbors: list[tuple[Path, int]] = []
@@ -1040,52 +1068,63 @@ class RollEaseDesktopApp(tk.Tk):
             for np_path, rot_deg in neighbors:
                 try:
                     if np_path.exists():
-                        self._get_base_preview_pil(np_path, rot_override=rot_deg)
+                        self._get_base_preview_pil(np_path, rot_override=rot_deg, max_side=max_side)
                 except Exception:
                     pass
 
         threading.Thread(target=_bg, daemon=True).start()
 
-    def _get_base_preview_pil(self, path: Path, rot_override: int | None = None) -> Image.Image:
-        """双层线程安全缓存（加锁内存 LRU + 本地磁盘 thumb_cache JPEG）：首次异步/大 TIFF 秒开，拖动缩放零磁盘 I/O。"""
+    def _get_base_preview_pil(self, path: Path, rot_override: int | None = None, max_side: int = 640) -> Image.Image:
+        """双层线程安全缓存（加锁内存 LRU + 本地磁盘 thumb_cache JPEG）：首次异步/大 TIFF 秒开，拖动缩放零磁盘 I/O。
+
+        2026-12-24：旧实现把所有 base preview 统一 thumbnail 到 640，分栏/全屏看图也吃这个
+        历史上限（从 92b649c 起，不是暗房 fast proxy 改的）。现在 max_side 可传：
+        - 缩略图仍 640（_get_cached_thumb 默认，不拖慢全场）；
+        - 相册分栏/全屏传 VIEWER_PREVIEW_MAX_SIDE=1920，独立 _viewer_pil_cache（上限 12 张），
+          独立磁盘 digest（带 |viewer1920 后缀，不会误读旧 640 缓存）。
+        """
+        max_side = int(max_side)
         key_str = str(path.resolve()).lower()
         mtime_ns = path.stat().st_mtime_ns
         rot = self.store.get_photo_rotations().get(key_str, 0) if rot_override is None else int(rot_override)
-        ck = (key_str, mtime_ns, rot)
+        ck = (key_str, mtime_ns, rot, max_side)
+        cache = self._viewer_pil_cache if max_side > 640 else self._preview_pil_cache
+        cache_cap = 12 if max_side > 640 else 160
         with self._preview_cache_lock:
-            cached = self._preview_pil_cache.get(ck)
+            cached = cache.get(ck)
             if cached is not None:
-                self._preview_pil_cache.move_to_end(ck)
+                cache.move_to_end(ck)
                 return cached
 
-        # 磁盘级持久化缩略图缓存（按路径+mtime+旋转哈希，免去重启后重复解码几十 MB TIFF/PNG）
+        # 磁盘级持久化缩略图缓存（按路径+mtime+旋转(+看图档位)哈希，免去重启后重复解码几十 MB TIFF/PNG）
         cache_dir = DB_PATH.parent / "thumb_cache"
-        digest = hashlib.sha1(f"{key_str}|{mtime_ns}|{rot}".encode("utf-8")).hexdigest()[:24]
+        view_tag = "" if max_side <= 640 else f"|viewer{max_side}"
+        digest = hashlib.sha1(f"{key_str}|{mtime_ns}|{rot}{view_tag}".encode("utf-8")).hexdigest()[:24]
         disk_p = cache_dir / f"{digest}.jpg"
         if disk_p.exists():
             try:
                 with Image.open(disk_p) as dim:
                     im = dim.convert("RGB").copy()
                 with self._preview_cache_lock:
-                    self._preview_pil_cache[ck] = im
-                    while len(self._preview_pil_cache) > 160:
-                        self._preview_pil_cache.popitem(last=False)
+                    cache[ck] = im
+                    while len(cache) > cache_cap:
+                        cache.popitem(last=False)
                 return im
             except Exception:
                 pass
 
-        im = self._load_preview_pil(path, rot_override=rot)
-        if max(im.width, im.height) > 640:
-            im.thumbnail((640, 640), Image.LANCZOS)
+        im = self._load_preview_pil(path, rot_override=rot, max_side=max_side)
+        if max(im.width, im.height) > max_side:
+            im.thumbnail((max_side, max_side), Image.LANCZOS)
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
-            im.convert("RGB").save(disk_p, "JPEG", quality=86)
+            im.convert("RGB").save(disk_p, "JPEG", quality=(90 if max_side > 640 else 86))
         except Exception:
             pass
         with self._preview_cache_lock:
-            self._preview_pil_cache[ck] = im
-            while len(self._preview_pil_cache) > 160:
-                self._preview_pil_cache.popitem(last=False)
+            cache[ck] = im
+            while len(cache) > cache_cap:
+                cache.popitem(last=False)
         return im
 
     def _get_cached_thumb(self, path: Path, thumb_w: int, thumb_h: int, fast: bool = False) -> ImageTk.PhotoImage:
@@ -2231,10 +2270,11 @@ class RollEaseDesktopApp(tk.Tk):
 
         res_str = ""
         try:
-            im = self._get_base_preview_pil(path)
-            res_str = f"{im.width}×{im.height}"
+            im = self._get_base_preview_pil(path, max_side=VIEWER_PREVIEW_MAX_SIDE)
+            dims = self._get_original_image_dims(path)
+            res_str = f"{dims[0]}×{dims[1]}" if dims else f"{im.width}×{im.height}"
             ui["zoom_cv"].set_image(im, reset_view=True)
-            self._prefetch_neighbor_previews(photos, frame_no)
+            self._prefetch_neighbor_previews(photos, frame_no, max_side=VIEWER_PREVIEW_MAX_SIDE)
         except Exception:
             ui["zoom_cv"].set_image(None, error_text="无法加载预览图")
 
@@ -2479,10 +2519,11 @@ class RollEaseDesktopApp(tk.Tk):
 
         res_str = ""
         try:
-            im = self._get_base_preview_pil(path)
-            res_str = f"{im.width} × {im.height}"
+            im = self._get_base_preview_pil(path, max_side=VIEWER_PREVIEW_MAX_SIDE)
+            dims = self._get_original_image_dims(path)
+            res_str = f"{dims[0]} × {dims[1]}" if dims else f"{im.width} × {im.height}"
             ui["zoom_cv"].set_image(im, reset_view=reset_zoom)
-            self._prefetch_neighbor_previews(photos, frame_no)
+            self._prefetch_neighbor_previews(photos, frame_no, max_side=VIEWER_PREVIEW_MAX_SIDE)
         except Exception:
             ui["zoom_cv"].set_image(None, error_text="无法加载照片")
 

@@ -10,6 +10,7 @@
 - **暗部薄密度修复（2026-12-24 第三轮，DSC_0562 门前暗部丢失）**：`trans` 上端由 clip 1.0 放宽到 2.5（允许 Dmin 之上的近片基负密度），并去掉 RAW 解混/通道曝光处的 `np.maximum(0, …)`；修复暗场近片基像素被 density=0 压成纯黑（≤10 像素 11.3%→回到 PS 水平）。新增 `2b4` 六阶暗部灰阶回归；全部 10 组测试通过。
 - **默认观感对齐 PS + 导出规范（2026-12-24）**：彩负 5B 后 sRGB gamma 1.13（DSC_0562 亮度误差 5.8→1.4，高光 0/1 端点保留），`DarkroomParams.saturation` 默认 0→6（×1.12）；`batch_develop_photos` 默认 quality 94→90，JPEG 嵌 sRGB ICC + 300dpi；测试新增 ICC/DPI 断言。
 - **暗房滑条防闪 + 九宫格裁切（2026-12-24）**：`_render_preview(fast=False)` 先取消待执行 fast；`_schedule_preview` 只做 25ms/480px fast，松手一次 1200 精修；`ZoomPanCanvas.set_image(..., schedule_hq=False)` 关闭暗房 fast 自带 90ms HQ；fast proxy 640→480。裁切从固定比例循环改为「模式菜单（自由/1:1/4:3/3:2/2:3/3:4）→ 九宫格可拖裁切框（四角锁比例、框内拖动、框外拉新框）→ 完成裁切」；「角度拉直」改名「旋转角度」；新增裁切 UI 冒烟。
+- **相册看图预览 640→1920 + 原图分辨率（2026-12-24）**：`_get_base_preview_pil(..., max_side)` 新增 1920 viewer 档（独立 12 张 viewer LRU + `|viewer1920` 磁盘 key）供分栏/全屏；缩略图仍 640。`res_str` 改由 `_get_original_image_dims` 读原图/RAW 尺寸（6064×4040、10388×7792），不再显示 640×426。480 fast proxy 仅暗房拖动临时预览，与相册无关。
 
 ## v0.3.3 — 2026-12-20
 

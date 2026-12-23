@@ -621,6 +621,18 @@ def test_ui_zoom_pan_and_zero_flash():
             win.update()
             assert win._darkroom_params.crop_box is None
 
+            # 2026-12-24 相册看图不再只有 640 预览：缩略图仍 640；分栏/全屏 viewer 档 1920；
+            # HUD 「分辨率」改用原图尺寸（_get_original_image_dims）。
+            from app import VIEWER_PREVIEW_MAX_SIDE
+            big_album_img = tmp / "big_album_preview_2600x1700.jpg"
+            Image.new("RGB", (2600, 1700), (70, 90, 110)).save(big_album_img, "JPEG")
+            prev_small = win._get_base_preview_pil(big_album_img)
+            prev_big = win._get_base_preview_pil(big_album_img, max_side=VIEWER_PREVIEW_MAX_SIDE)
+            assert max(prev_small.size) == 640, prev_small.size
+            assert max(prev_big.size) == 1920, prev_big.size
+            assert abs(prev_big.width / prev_big.height - 2600 / 1700) < 0.01, prev_big.size
+            assert win._get_original_image_dims(big_album_img) == (2600, 1700)
+
             win.withdraw()
         finally:
             win._on_close()
