@@ -13,7 +13,9 @@ build/
 .idea/
 .vscode/
 .pytest_cache/
+thumb_cache/
 *.log
+*.tmp
 
 # 暗房导出产物
 developed/

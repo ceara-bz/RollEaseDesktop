@@ -256,12 +256,98 @@ def match_photos_to_sheet(
     return results
 
 
-def save_album_frame_order(album_dir: Path, ordered_photo_names: list[str]) -> Path:
-    """将对齐后的照片文件名顺序非破坏性写入相册目录 `_rollease_frame_order.json`。"""
+def save_album_frame_order(
+    album_dir: Path,
+    ordered_photo_names: list[str],
+    frame_map: dict[int, str] | None = None,
+) -> Path:
+    """将对齐后的照片顺序与显式帧号映射非破坏性写入 `_rollease_frame_order.json`（支持空帧跳过不前移）。"""
     out = album_dir / ORDER_FILE_NAME
-    payload = {"version": 1, "ordered_files": [str(x) for x in ordered_photo_names if x]}
+    payload: dict = {
+        "version": 2,
+        "ordered_files": [str(x) for x in ordered_photo_names if x],
+    }
+    if frame_map:
+        payload["frame_map"] = {str(int(k)): str(v) for k, v in sorted(frame_map.items()) if v}
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return out
+
+
+def load_album_frame_map(album_dir: Path) -> dict[int, Path] | None:
+    """读取显式帧号映射 {frame_no: Path}（若存在空帧跳过则严格保留真实帧号不前移）。"""
+    order_file = album_dir / ORDER_FILE_NAME
+    if not order_file.exists():
+        return None
+    try:
+        data = json.loads(order_file.read_text(encoding="utf-8"))
+        raw_map = data.get("frame_map")
+        if not isinstance(raw_map, dict) or not raw_map:
+            return None
+        res: dict[int, Path] = {}
+        for k, fname in raw_map.items():
+            p = album_dir / str(fname)
+            if p.exists():
+                res[int(k)] = p
+        return res or None
+    except Exception:
+        return None
+
+
+def render_contact_sheet_grid_overlay(
+    sheet_path: Path,
+    rows: int = 6,
+    cols: int = 6,
+    margin_left_pct: float = 1.5,
+    margin_right_pct: float = 1.5,
+    margin_top_pct: float = 2.0,
+    margin_bottom_pct: float = 2.0,
+    cell_trim_pct: float = 12.0,
+    max_side: int = 560,
+) -> Image.Image:
+    """在整页底片照上绘制可视化切分参考框（绿框为实际参与反相识别的取样区域）。"""
+    from PIL import ImageDraw
+
+    im = load_scan_image(sheet_path, max_side=max_side).convert("RGB")
+    sw, sh = im.size
+    x0 = int(sw * max(0.0, min(0.3, margin_left_pct / 100.0)))
+    x1 = int(sw * (1.0 - max(0.0, min(0.3, margin_right_pct / 100.0))))
+    y0 = int(sh * max(0.0, min(0.3, margin_top_pct / 100.0)))
+    y1 = int(sh * (1.0 - max(0.0, min(0.3, margin_bottom_pct / 100.0))))
+    crop_w = max(16, x1 - x0)
+    crop_h = max(16, y1 - y0)
+    trim = max(0.0, min(0.28, cell_trim_pct / 100.0))
+
+    dr = ImageDraw.Draw(im)
+    dr.rectangle([x0, y0, x1, y1], outline=(255, 210, 60), width=2)
+    for r in range(rows):
+        cy0 = y0 + int(crop_h * r / rows)
+        cy1 = y0 + int(crop_h * (r + 1) / rows)
+        ch = max(4, cy1 - cy0)
+        iy0 = cy0 + int(ch * trim)
+        iy1 = max(iy0 + 2, cy1 - int(ch * trim))
+        for c in range(cols):
+            cx0 = x0 + int(crop_w * c / cols)
+            cx1 = x0 + int(crop_w * (c + 1) / cols)
+            cw = max(4, cx1 - cx0)
+            ix0 = cx0 + int(cw * trim)
+            ix1 = max(ix0 + 2, cx1 - int(cw * trim))
+            dr.rectangle([ix0, iy0, ix1, iy1], outline=(74, 222, 128), width=1)
+    return im
+
+
+def export_ordered_copies(ordered_items: list[tuple[int, Path]], out_dir: Path) -> list[Path]:
+    """按对齐后的真实底片帧号非破坏性导出重命名副本（如 01_原名.jpg，跳过空帧但保留真实帧号）。"""
+    import shutil
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    exported: list[Path] = []
+    for frame_no, src in ordered_items:
+        if not src.exists():
+            continue
+        dst = out_dir / f"{frame_no:02d}_{src.name}"
+        shutil.copy2(src, dst)
+        exported.append(dst)
+    return exported
 
 
 def clear_album_frame_order(album_dir: Path) -> bool:

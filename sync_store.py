@@ -35,7 +35,13 @@ _LOCAL_ICON_DIR = BASE_DIR / "assets" / "icons"
 _SIBLING_ICON_DIR = BASE_DIR.parent / "FilmStock" / "app" / "src" / "main" / "res" / "drawable-nodpi"
 FILM_ICON_DIR = _LOCAL_ICON_DIR if _LOCAL_ICON_DIR.exists() else _SIBLING_ICON_DIR
 
-PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+PHOTO_EXTS = {
+    ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff",
+    # 主流相机 RAW（奥林巴斯 ORF、哈苏 FFF/3FR、佳能/尼康/索尼/富士/松下/徕卡/飞思/适马）
+    ".orf", ".fff", ".3fr", ".dng", ".cr2", ".cr3", ".nef", ".nrw",
+    ".arw", ".sr2", ".srf", ".raf", ".rw2", ".pef", ".srw", ".iiq",
+    ".x3f", ".erf", ".kdc", ".dcr",
+}
 
 
 def protect_secret(plain: str) -> str:
@@ -211,6 +217,11 @@ class DesktopStore:
         if "albumUpdatedAtMillis" not in existing_cols:
             try:
                 c.execute("ALTER TABLE load_records ADD COLUMN albumUpdatedAtMillis INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+        if "standaloneArchive" not in existing_cols:
+            try:
+                c.execute("ALTER TABLE load_records ADD COLUMN standaloneArchive INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
                 pass
         exif_cols = {r["name"] for r in c.execute("PRAGMA table_info(frame_exif_logs)").fetchall()}
@@ -486,6 +497,57 @@ class DesktopStore:
         )
         self.conn.commit()
 
+    def upsert_frame_note_line(
+        self,
+        sync_id: str,
+        frame_no: int,
+        focal: str = "",
+        aperture: str = "",
+        shutter: str = "",
+        iso: str = "",
+        note_text: str = "",
+    ) -> str:
+        """就地更新或追加单帧笔记行（与 Android ShootNoteCodec 互通，保留原有 GPS 并刷新 updatedAtMillis）。"""
+        row = self.conn.execute("SELECT shootNote FROM load_records WHERE syncId = ?", (sync_id,)).fetchone()
+        if not row:
+            return ""
+        old_note = str(row["shootNote"] or "")
+        date_s = datetime.datetime.now().strftime("%m/%d")
+        parts = [date_s, f"第{int(frame_no)}张"]
+        if focal.strip():
+            f_s = focal.strip()
+            parts.append(f_s if f_s.lower().endswith("mm") else f"{f_s}mm")
+        if aperture.strip():
+            a_s = aperture.strip()
+            parts.append(a_s if a_s.lower().startswith("f/") else f"f/{a_s}")
+        if shutter.strip():
+            parts.append(shutter.strip())
+        if iso.strip():
+            i_s = iso.strip()
+            parts.append(i_s if i_s.upper().startswith("ISO") else f"ISO{i_s}")
+        new_line = f"[{' · '.join(parts)}]" + (f" {note_text.strip()}" if note_text.strip() else "")
+
+        target_tag = f"第{int(frame_no)}张"
+        lines = [ln for ln in old_note.splitlines() if ln.strip()]
+        replaced = False
+        for i, ln in enumerate(lines):
+            if target_tag in ln and ln.strip().startswith("["):
+                gm = _GPS_NOTE_RE.search(ln)
+                if gm and "GPS" not in new_line.upper():
+                    new_line = new_line.replace("]", f" · GPS {gm.group(1)},{gm.group(2)}]", 1)
+                lines[i] = new_line
+                replaced = True
+                break
+        if not replaced:
+            lines.append(new_line)
+        merged = "\n".join(lines)
+        self.conn.execute(
+            "UPDATE load_records SET shootNote = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (merged, now_ms(), sync_id),
+        )
+        self.conn.commit()
+        return merged
+
     def bind_phone_roll_to_local_folder(self, local_sync_id: str, phone_sync_id: str) -> str:
         """
         将手机同步过来的拍摄记录（胶卷、相机、冲扫店、笔记与帧级 GPS）绑定到已导入的本地成片文件夹：
@@ -522,6 +584,15 @@ class DesktopStore:
             cur.execute("DELETE FROM load_records WHERE syncId = ?", (local_sync_id,))
         self.conn.commit()
         return phone_sync_id
+
+    def archive_local_album_standalone(self, sync_id: str, archived: bool = True) -> None:
+        """将无拍摄记录的本地冲扫文件夹直接归档入「胶卷相册」（或撤回至未同步相册），绝不修改原图。"""
+        ts = now_ms()
+        self.conn.execute(
+            "UPDATE load_records SET standaloneArchive = ?, updatedAtMillis = ? WHERE syncId = ?",
+            (1 if archived else 0, ts, sync_id),
+        )
+        self.conn.commit()
 
     def unbind_roll_folder(self, sync_id: str) -> None:
         """解除某卷手机拍摄记录与本地文件夹的绑定（写 albumUpdatedAtMillis 供跨端 LWW 同步，不删硬盘原图）。"""
@@ -1081,17 +1152,24 @@ def _natural_sort_key(path: Path) -> list[Any]:
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", path.name)]
 
 
+def has_shooting_record(rec: dict[str, Any]) -> bool:
+    """判断该相册是否已包含手机同步的拍摄记录（True=含拍摄记录，False=纯本地图片归档）。"""
+    sid = str(rec.get("syncId") or "")
+    return not sid.startswith("local-")
+
+
 def classify_roll_bucket(rec: dict[str, Any]) -> str:
     """
     将记录清晰划入三个互不混淆的分类：
-    - "matched"       : 胶卷相册（已匹配本地照片文件夹 + 手机拍摄信息）
-    - "unsynced_album": 未同步相册（仅导入了本地冲洗照片文件夹，尚未匹配手机拍摄信息）
-    - "unsynced_info" : 未同步信息（仅从手机同步了拍摄记录，尚未匹配本地照片文件夹）
+    - "matched"       : 胶卷相册（已匹配拍摄记录，或已标记 standaloneArchive 的纯本地归档相册）
+    - "unsynced_album": 未同步相册（仅导入了本地照片文件夹，尚未关联拍摄记录也未直接归档）
+    - "unsynced_info" : 未同步记录（仅同步了拍摄记录，尚未匹配本地照片文件夹）
     """
     sid = str(rec.get("syncId") or "")
     has_folder = bool((rec.get("albumRelPath") or "").strip())
     is_local_placeholder = sid.startswith("local-")
-    if has_folder and not is_local_placeholder:
+    is_standalone = bool(rec.get("standaloneArchive"))
+    if has_folder and (not is_local_placeholder or is_standalone):
         return "matched"
     if has_folder and is_local_placeholder:
         return "unsynced_album"
@@ -1266,20 +1344,52 @@ def export_roll_gpx(record: dict[str, Any], frame_entries: list[dict[str, Any]])
     return "\n".join(lines) + "\n"
 
 
+def list_roll_frame_pairs(folder: Path) -> list[tuple[int, Path]]:
+    """
+    返回该相册的显式 (frame_no, Path) 列表：
+    - 若 `_rollease_frame_order.json` 存有显式 `frame_map`（如跳过了空帧 #2，保留 #1->a.jpg, #3->c.jpg），
+      严格按真实帧号返回，绝不前移帧号、也不把被跳过的照片补回末尾；
+    - 否则回退为 `list_roll_photos(folder)` 的 1..N 顺序。
+    """
+    if not folder or not folder.exists():
+        return []
+    order_file = folder / "_rollease_frame_order.json"
+    if order_file.exists():
+        try:
+            data = json.loads(order_file.read_text(encoding="utf-8"))
+            raw_map = data.get("frame_map")
+            if isinstance(raw_map, dict) and raw_map:
+                pairs: list[tuple[int, Path]] = []
+                for k in sorted(raw_map.keys(), key=lambda x: int(x)):
+                    p = folder / str(raw_map[k])
+                    if p.exists() and p.is_file() and p.suffix.lower() in PHOTO_EXTS:
+                        pairs.append((int(k), p))
+                if pairs:
+                    return pairs
+        except Exception:
+            pass
+    return [(idx, p) for idx, p in enumerate(list_roll_photos(folder), 1)]
+
+
 def preview_roll_exif_mapping(
     folder: Path,
     frame_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """写入前预检：返回 JPG 数量、非 JPG 跳过数、帧级记录数、是否错位以及前 3 帧映射预览。"""
-    photos = list_roll_photos(folder)
-    jpgs = [p for p in photos if p.suffix.lower() in {".jpg", ".jpeg"}]
-    non_jpg = len(photos) - len(jpgs)
+    """写入前预检：返回 JPG 数量、非 JPG 跳过数、帧级记录数、是否错位以及前 3 帧映射预览（支持显式空帧映射）。"""
+    pairs = list_roll_frame_pairs(folder)
+    jpg_pairs = [(fno, p) for fno, p in pairs if p.suffix.lower() in {".jpg", ".jpeg"}]
+    non_jpg = len(pairs) - len(jpg_pairs)
     valid_entries = [e for e in (frame_entries or []) if int(e.get("frame", 0)) > 0]
     max_frame = max((int(e["frame"]) for e in valid_entries), default=0)
-    mismatch = bool(valid_entries) and len(jpgs) != max_frame and len(jpgs) != len(valid_entries)
-    sample = [(idx, p.name) for idx, p in enumerate(jpgs[:3], 1)]
+    mapped_fnos = {fno for fno, _ in jpg_pairs}
+    has_explicit_map = (folder / "_rollease_frame_order.json").exists() and any(fno != i for i, (fno, _) in enumerate(jpg_pairs, 1))
+    if has_explicit_map:
+        mismatch = bool(valid_entries) and not any(int(e["frame"]) in mapped_fnos for e in valid_entries)
+    else:
+        mismatch = bool(valid_entries) and len(jpg_pairs) != max_frame and len(jpg_pairs) != len(valid_entries)
+    sample = [(fno, p.name) for fno, p in jpg_pairs[:3]]
     return {
-        "jpg_count": len(jpgs),
+        "jpg_count": len(jpg_pairs),
         "non_jpg_count": non_jpg,
         "exif_entry_count": len(valid_entries),
         "max_frame": max_frame,
@@ -1296,22 +1406,23 @@ def write_roll_exif(
 ) -> tuple[int, int, int, int]:
     """
     将相机型号、胶卷型号、冲扫店、迫冲、逐张笔记、拍摄时间与 WGS-84 GPS 坐标批量无损写入该卷全部 JPG 文件的 EXIF：
-    - 强制校验 JPG 张数与帧记录数是否一致（不一致时默认拒绝静默错标，抛出 ValueError）；
+    - 强制校验 JPG 张数与帧记录数是否一致（存在显式空帧映射时按真实帧号精准对应，绝不前移错标）；
     - `piexif.load` 异常时直接跳过绝不覆盖原有 EXIF；
     - 先复制至 `.tmp` 临时文件写入 EXIF 再 `os.replace` 同盘原子替换，断电/异常绝不损坏原图。
     返回 (成功写入 JPG 数, 写入 GPS 帧数, 跳过数, 失败数)。
     """
-    photos = list_roll_photos(folder)
-    jpg_photos = [p for p in photos if p.suffix.lower() in {".jpg", ".jpeg"}]
+    pairs = list_roll_frame_pairs(folder)
+    jpg_pairs = [(fno, p) for fno, p in pairs if p.suffix.lower() in {".jpg", ".jpeg"}]
     frame_map, roll_notes = parse_notes_by_frame(record.get("shootNote"))
     valid_entries = [e for e in (frame_entries or []) if int(e.get("frame", 0)) > 0]
     exif_by_frame = {int(e["frame"]): e for e in valid_entries}
 
-    if valid_entries and not allow_mismatch:
+    has_explicit_map = (folder / "_rollease_frame_order.json").exists() and any(fno != i for i, (fno, _) in enumerate(jpg_pairs, 1))
+    if valid_entries and not allow_mismatch and not has_explicit_map:
         max_frame = max(exif_by_frame.keys())
-        if len(jpg_photos) != max_frame and len(jpg_photos) != len(valid_entries):
+        if len(jpg_pairs) != max_frame and len(jpg_pairs) != len(valid_entries):
             raise ValueError(
-                f"照片张数（{len(jpg_photos)} 张 JPG）与帧记录（{len(valid_entries)} 帧，最大帧号 #{max_frame}）不一致，已拒绝写入以防止 GPS/时间静默错标。"
+                f"照片张数（{len(jpg_pairs)} 张 JPG）与帧记录（{len(valid_entries)} 帧，最大帧号 #{max_frame}）不一致，已拒绝写入以防止 GPS/时间静默错标。"
             )
 
     default_camera = (record.get("camera") or "").strip()
@@ -1319,8 +1430,8 @@ def write_roll_exif(
     lab = (record.get("labName") or "").strip()
     pp = (record.get("pushPull") or "").strip()
 
-    written, gps_written, skipped, failed = 0, 0, len(photos) - len(jpg_photos), 0
-    for idx, p in enumerate(jpg_photos, 1):
+    written, gps_written, skipped, failed = 0, 0, len(pairs) - len(jpg_pairs), 0
+    for idx, p in jpg_pairs:
         try:
             exif_dict = piexif.load(str(p))
         except Exception:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
+os.environ["ROLLEASE_NO_STARTUP_PROMPT"] = "1"
 import tempfile
 import urllib.error
 import urllib.request
@@ -800,6 +802,104 @@ def test_note_embedded_gps_and_contact_sheet_matcher():
         assert [p.name for p in listed_default] == sorted(p.name for p in photo_paths)
 
 
+def test_darkroom_pro_exports_frame_edit_and_i18n():
+    """验证桌面端全面升级：密度空间 Dmax/Pivot/RGB通道曝光与伽马、拉直裁剪、直方图、接触印样、EXIF白边卡、网格叠加、单帧编辑与双语。"""
+    import numpy as np
+    from contact_sheet_matcher import export_ordered_copies, render_contact_sheet_grid_overlay
+    from export_sheets import export_contact_sheet_poster, export_exif_border_card
+    from film_darkroom import (
+        DarkroomParams,
+        auto_estimate_channel_exposure,
+        compute_rgb_histogram,
+        develop_image,
+        load_custom_presets,
+        save_custom_preset,
+    )
+    from i18n import LANG_EN, LANG_ZH, tr
+
+    # 1. 密度空间参数 + 拉直/裁剪 + 直方图 + 自动通道平衡 + 自定义预设
+    arr = np.full((120, 160, 3), [210, 145, 90], dtype=np.uint8)
+    arr[25:95, 30:130] = [65, 50, 42]
+    im = Image.fromarray(arr, mode="RGB")
+
+    p = DarkroomParams(
+        film_mode="color_neg", dmax=2.2, contrast=12.0, pivot=0.45,
+        exp_r=0.05, exp_g=0.0, exp_b=-0.04, gamma_r=1.05, gamma_g=1.0, gamma_b=0.95,
+        rotate_deg=2.5, flip_h=True, crop_aspect="1:1",
+    )
+    out = develop_image(im, p)
+    assert out.width == out.height and out.width > 50, out.size
+
+    hist = compute_rgb_histogram(out, bins=32)
+    assert len(hist["r"]) == 32 and len(hist["mean_rgb"]) == 3
+
+    er, eg, eb = auto_estimate_channel_exposure(im, DarkroomParams(film_mode="color_neg"))
+    assert -0.5 <= er <= 0.5 and -0.5 <= eg <= 0.5 and -0.5 <= eb <= 0.5
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        pf = tmp / "custom_presets.json"
+        save_custom_preset(pf, "MyPortra", p)
+        loaded = load_custom_presets(pf)
+        assert "MyPortra" in loaded
+        p2 = DarkroomParams.from_dict(loaded["MyPortra"])
+        assert abs(p2.dmax - 2.2) < 1e-6 and p2.crop_aspect == "1:1"
+
+        # 2. 可视化底片网格叠加 + 按帧号重命名导出
+        p1 = tmp / "a.jpg"
+        p2_im = tmp / "b.jpg"
+        im.save(p1, "JPEG")
+        out.save(p2_im, "JPEG")
+        ov = render_contact_sheet_grid_overlay(p1, rows=3, cols=4, max_side=240)
+        assert ov.width <= 240 and ov.height <= 240
+        copied = export_ordered_copies([(1, p2_im), (3, p1)], tmp / "ordered")
+        assert [c.name for c in copied] == ["01_b.jpg", "03_a.jpg"]
+
+        # 3. 高清 35mm 接触印样（暗房/浅色）+ EXIF 白边分享卡
+        rec = {"filmName": "Portra 400", "camera": "Nikon F3", "syncId": "sync-edit-01"}
+        cs_dark = export_contact_sheet_poster(rec, [p1, p2_im], tmp / "cs_dark.jpg", theme="dark", cols=2, date_text="2026-12-23")
+        cs_light = export_contact_sheet_poster(rec, [p1, p2_im], tmp / "cs_light.jpg", theme="light", cols=2)
+        card = export_exif_border_card(p1, rec, 1, {"focal": "50mm", "aperture": "f/2", "shutter": "1/500s", "iso": "400"}, tmp / "card.jpg")
+        assert cs_dark.exists() and cs_light.exists() and card.exists()
+
+        # 4. 单帧笔记就地编辑（保留已有 GPS）
+        store = DesktopStore(tmp / "edit_note.db")
+        try:
+            store.merge_v4_dict({
+                "schemaVersion": 4, "inStock": [], "cameras": [], "frameExifLogs": [],
+                "loadRecords": [{
+                    "id": 501, "syncId": "sync-edit-01", "filmName": "Portra 400", "camera": "Nikon F3",
+                    "loadedDateMillis": 1734700000000, "status": "FINISHED", "totalFrames": 36, "shotCount": 1,
+                    "shootNote": "[12/20 · 第1张 · 35mm · GPS 35.689500,139.691700] 旧笔记",
+                    "updatedAtMillis": 1734700000000,
+                }],
+            })
+            updated = store.upsert_frame_note_line("sync-edit-01", 1, focal="50mm", aperture="f/2", shutter="1/500s", iso="400", note_text="新宿夜景")
+            assert "50mm" in updated and "f/2" in updated and "GPS 35.689500,139.691700" in updated and "新宿夜景" in updated, updated
+        finally:
+            store.conn.close()
+
+    # 5. 双语 i18n
+    assert "不胶虑" in tr(LANG_ZH, "app_title", ver="V0.3.4")
+    assert "Analog Film" in tr(LANG_EN, "app_title", ver="V0.3.4")
+
+    # 6. 空帧跳过显式帧号映射（frame #2 为空帧时，frame #3 绝不前移、被跳过文件不补回末尾）
+    from contact_sheet_matcher import load_album_frame_map, save_album_frame_order
+    from sync_store import list_roll_frame_pairs, preview_roll_exif_mapping
+
+    with tempfile.TemporaryDirectory() as td2:
+        alb = Path(td2)
+        for nm in ("a.jpg", "b.jpg", "c.jpg"):
+            Image.new("RGB", (60, 40), (120, 120, 120)).save(alb / nm, "JPEG")
+        save_album_frame_order(alb, ["a.jpg", "c.jpg"], frame_map={1: "a.jpg", 3: "c.jpg"})
+        fmap = load_album_frame_map(alb)
+        assert fmap is not None and set(fmap.keys()) == {1, 3} and fmap[3].name == "c.jpg", fmap
+        pairs = list_roll_frame_pairs(alb)
+        assert [(fno, p.name) for fno, p in pairs] == [(1, "a.jpg"), (3, "c.jpg")], pairs
+        prev = preview_roll_exif_mapping(alb, [{"frame": 1}, {"frame": 3}])
+        assert prev["mismatch"] is False and prev["sample"] == [(1, "a.jpg"), (3, "c.jpg")], prev
+
+
 if __name__ == "__main__":
     test_desktop_skins()
     test_local_folder_import_and_phone_bind()
@@ -809,5 +909,6 @@ if __name__ == "__main__":
     test_review_v017_contracts()
     test_film_darkroom_engine()
     test_note_embedded_gps_and_contact_sheet_matcher()
+    test_darkroom_pro_exports_frame_edit_and_i18n()
     test_ui_zoom_pan_and_zero_flash()
-    print("RollEaseDesktop tests: ALL 9 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, NOTE-GPS & CONTACT SHEET ALIGN, ZERO-FLASH PS ZOOM UI) PASSED")
+    print("RollEaseDesktop tests: ALL 10 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, NOTE-GPS & CONTACT SHEET ALIGN, PRO DARKROOM/EXPORTS/I18N, ZERO-FLASH PS ZOOM UI) PASSED")

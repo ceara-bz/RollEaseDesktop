@@ -207,15 +207,16 @@ class ClassicPillButton(tk.Canvas):
         self._im_prs = _render_rounded_pill(calc_w, calc_h, radius, p_top, p_bot, p_bd, bg_hex=bg)
 
         self._bg_id = self.create_image(0, 0, anchor="nw", image=self._im_norm)
+        self._icon_id: int | None = None
         cx = calc_w // 2
         cy = calc_h // 2
         if icon and text:
             total_w = ic_w + gap_px + txt_w
             x0 = max(10, (calc_w - total_w) // 2)
-            self.create_image(x0, cy, anchor="w", image=icon)
+            self._icon_id = self.create_image(x0, cy, anchor="w", image=icon)
             self.create_text(x0 + ic_w + gap_px, cy, anchor="w", text=text, fill=fg, font=font)
         elif icon:
-            self.create_image(cx, cy, anchor="center", image=icon)
+            self._icon_id = self.create_image(cx, cy, anchor="center", image=icon)
         else:
             self.create_text(cx, cy, anchor="center", text=text, fill=fg, font=font)
 
@@ -223,6 +224,11 @@ class ClassicPillButton(tk.Canvas):
         self.bind("<Leave>", lambda _e: self.itemconfig(self._bg_id, image=self._im_norm))
         self.bind("<ButtonPress-1>", lambda _e: self.itemconfig(self._bg_id, image=self._im_prs))
         self.bind("<ButtonRelease-1>", self._on_release)
+
+    def set_icon(self, new_icon: ImageTk.PhotoImage):
+        self._icon = new_icon
+        if self._icon_id is not None:
+            self.itemconfig(self._icon_id, image=new_icon)
 
     def _on_release(self, _e):
         self.itemconfig(self._bg_id, image=self._im_hov)
@@ -596,6 +602,447 @@ class ClassicZoomSlider(tk.Canvas):
             self._on_release_cb(int(self._var.get()))
 
 
+class ClassicParamSlider(tk.Canvas):
+    """通用拟物浮点参数滑块（冰蓝沉孔槽 + 立体瓷白圆珠，支持双击复位、零闪烁平滑拖动）。"""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        from_: float,
+        to: float,
+        value: float,
+        default_val: float | None = None,
+        resolution: float = 0.01,
+        height: int = 22,
+        command: Callable[[float], None] | None = None,
+        on_release: Callable[[float], None] | None = None,
+        parent_bg: str = "#FFFFFF",
+    ):
+        super().__init__(parent, width=140, height=height, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
+        self._min = float(from_)
+        self._max = float(to)
+        self._res = max(1e-6, float(resolution))
+        self._val = float(value)
+        self._default = float(value if default_val is None else default_val)
+        self._h_px = max(18, int(height))
+        self._w_px = 140
+        self._pad = 9
+        self._bg_hex = parent_bg
+        self._cmd = command
+        self._on_release_cb = on_release
+        self._hover = False
+        self._dragging = False
+        self._track_im: ImageTk.PhotoImage | None = None
+        self._thumb_norm: ImageTk.PhotoImage | None = None
+        self._thumb_hov: ImageTk.PhotoImage | None = None
+        self._track_id: int | None = None
+        self._thumb_id: int | None = None
+        self._fill_id: int | None = None
+        self._build_thumbs()
+        self._redraw_track()
+
+        self.bind("<Configure>", self._on_resize)
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_motion)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<Double-Button-1>", self._on_double_click)
+
+    def _build_thumbs(self):
+        s = 2
+        d_px = min(16, self._h_px - 4)
+        D = d_px * s
+
+        def _make_knob(hovered: bool) -> ImageTk.PhotoImage:
+            im = Image.new("RGBA", (D + 4, D + 4), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(im)
+            dr.ellipse([2, 3, D + 1, D + 2], fill=(120, 132, 148, 105))
+            body = Image.new("RGBA", (D + 4, D + 4), (0, 0, 0, 0))
+            bd = ImageDraw.Draw(body)
+            top_c = (255, 255, 255) if not hovered else (244, 251, 255)
+            bot_c = (206, 214, 224) if not hovered else (194, 218, 242)
+            for y in range(2, D + 2):
+                col = _lerp(top_c, bot_c, (y - 2) / max(1, D - 1))
+                bd.line([(2, y), (D + 2, y)], fill=(*col, 255))
+            msk = Image.new("L", (D + 4, D + 4), 0)
+            ImageDraw.Draw(msk).ellipse([2, 1, D + 1, D], fill=255)
+            im.paste(body, (0, 0), msk)
+            bd_col = (96, 140, 186, 255) if hovered else (146, 156, 170, 255)
+            dr.ellipse([2, 1, D + 1, D], outline=bd_col, width=2)
+            dr.ellipse([5, 3, D - 2, D // 2 + 2], fill=(255, 255, 255, 165))
+            return ImageTk.PhotoImage(im.resize((d_px + 2, d_px + 2), Image.Resampling.LANCZOS))
+
+        self._thumb_norm = _make_knob(False)
+        self._thumb_hov = _make_knob(True)
+
+    def _on_resize(self, event):
+        nw = max(48, int(event.width))
+        if nw != self._w_px:
+            self._w_px = nw
+            self._redraw_track()
+
+    def _val_to_x(self, v: float) -> int:
+        x0, x1 = self._pad, max(self._pad + 4, self._w_px - self._pad)
+        ratio = (v - self._min) / max(1e-9, (self._max - self._min))
+        ratio = max(0.0, min(1.0, ratio))
+        return int(round(x0 + ratio * (x1 - x0)))
+
+    def _redraw_track(self):
+        s = 2
+        w, h = self._w_px, self._h_px
+        W, H = w * s, h * s
+        hx = self._bg_hex.lstrip("#")
+        bg_rgb = tuple(int(hx[i : i + 2], 16) for i in (0, 2, 4))
+        tr = Image.new("RGBA", (W, H), (*bg_rgb, 255))
+        td = ImageDraw.Draw(tr)
+        x0, x1 = (self._pad - 3) * s, (w - self._pad + 3) * s
+        cy = H // 2
+        ty0, ty1 = cy - 6, cy + 6
+        td.rounded_rectangle([x0, ty0 + 2, x1, ty1 + 2], radius=6, fill=(255, 255, 255, 235))
+        td.rounded_rectangle([x0, ty0, x1, ty1], radius=6, fill=(178, 190, 206, 255))
+        for y in range(ty0 + 2, ty1 - 1):
+            t = (y - (ty0 + 2)) / max(1, (ty1 - ty0 - 4))
+            col = _lerp((204, 216, 232), (236, 242, 249), t)
+            td.line([(x0 + 3, y), (x1 - 3, y)], fill=(*col, 255))
+        # 中性零点刻度（若范围跨 0 或默认在中间）
+        if self._min < self._default < self._max:
+            dx = self._val_to_x(self._default) * s
+            td.line([(dx, ty0 - 3), (dx, ty1 + 3)], fill=(156, 168, 184, 190), width=2)
+        self._track_im = ImageTk.PhotoImage(tr.resize((w, h), Image.Resampling.LANCZOS).convert("RGB"))
+
+        self.delete("all")
+        self._track_id = self.create_image(0, 0, anchor="nw", image=self._track_im)
+        cx = self._val_to_x(self._val)
+        ox = self._val_to_x(self._default) if (self._min < self._default < self._max) else self._pad
+        self._fill_id = self.create_rectangle(
+            min(ox, cx), h // 2 - 2, max(ox, cx), h // 2 + 2,
+            fill="#5E95C8", outline="",
+        )
+        self._thumb_id = self.create_image(cx, h // 2, anchor="center", image=self._thumb_hov if self._hover else self._thumb_norm)
+
+    def _update_thumb_pos(self):
+        cx = self._val_to_x(self._val)
+        ox = self._val_to_x(self._default) if (self._min < self._default < self._max) else self._pad
+        if self._fill_id is not None:
+            self.coords(self._fill_id, min(ox, cx), self._h_px // 2 - 2, max(ox, cx), self._h_px // 2 + 2)
+        if self._thumb_id is not None:
+            self.coords(self._thumb_id, cx, self._h_px // 2)
+
+    def set_value(self, val: float):
+        nv = max(self._min, min(self._max, float(val)))
+        self._val = nv
+        self._update_thumb_pos()
+
+    def get_value(self) -> float:
+        return self._val
+
+    def _set_hover(self, st: bool):
+        if self._hover == st:
+            return
+        self._hover = st
+        if self._thumb_id is not None:
+            self.itemconfig(self._thumb_id, image=self._thumb_hov if st else self._thumb_norm)
+
+    def _apply_x(self, ex: int):
+        x0, x1 = self._pad, max(self._pad + 4, self._w_px - self._pad)
+        ratio = max(0.0, min(1.0, (ex - x0) / float(x1 - x0)))
+        raw_v = self._min + ratio * (self._max - self._min)
+        steps = round((raw_v - self._min) / self._res)
+        nv = max(self._min, min(self._max, self._min + steps * self._res))
+        if abs(nv - self._val) >= self._res * 0.45:
+            self._val = nv
+            self._update_thumb_pos()
+            if self._cmd:
+                self._cmd(nv)
+
+    def _on_press(self, event):
+        self._dragging = True
+        self._apply_x(event.x)
+
+    def _on_motion(self, event):
+        if self._dragging:
+            self._apply_x(event.x)
+
+    def _on_release(self, _event):
+        if self._dragging:
+            self._dragging = False
+            if self._on_release_cb:
+                self._on_release_cb(self._val)
+
+    def _on_double_click(self, _event):
+        self._val = self._default
+        self._update_thumb_pos()
+        if self._cmd:
+            self._cmd(self._val)
+        if self._on_release_cb:
+            self._on_release_cb(self._val)
+
+
+class ClassicProgressBar(tk.Canvas):
+    """经典冰蓝玻璃光泽进度条（沉孔银灰外框 + 高光钢蓝液体填充，支持确定进度与循环动画）。"""
+
+    def __init__(self, parent: tk.Misc, height: int = 18, maximum: float = 100.0, mode: str = "determinate", parent_bg: str = "#FFFFFF"):
+        super().__init__(parent, width=260, height=height, bg=parent_bg, highlightthickness=0, bd=0)
+        self._h_px = max(14, int(height))
+        self._w_px = 260
+        self._max = max(1e-6, float(maximum))
+        self._val = 0.0
+        self._mode = mode
+        self._bg_hex = parent_bg
+        self._anim_pos = 0.0
+        self._anim_job: str | None = None
+        self._im_ref: ImageTk.PhotoImage | None = None
+        self.bind("<Configure>", self._on_resize)
+        self._redraw()
+
+    def _on_resize(self, e):
+        nw = max(60, int(e.width))
+        if nw != self._w_px:
+            self._w_px = nw
+            self._redraw()
+
+    def set_value(self, val: float):
+        self._val = max(0.0, min(self._max, float(val)))
+        self._redraw()
+
+    def start(self, interval_ms: int = 35):
+        self.stop()
+        def _tick():
+            if not self.winfo_exists():
+                return
+            self._anim_pos = (self._anim_pos + 0.035) % 1.35
+            self._redraw()
+            self._anim_job = self.after(interval_ms, _tick)
+        self._anim_job = self.after(interval_ms, _tick)
+
+    def stop(self):
+        if self._anim_job is not None:
+            try:
+                self.after_cancel(self._anim_job)
+            except Exception:
+                pass
+            self._anim_job = None
+
+    def _redraw(self):
+        w, h = self._w_px, self._h_px
+        hx = self._bg_hex.lstrip("#")
+        bg_rgb = tuple(int(hx[i : i + 2], 16) for i in (0, 2, 4))
+        im = Image.new("RGB", (w, h), bg_rgb)
+        d = ImageDraw.Draw(im)
+        r = max(4, h // 2 - 1)
+        # 沉孔灰蓝底槽
+        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=(224, 230, 238), outline=(168, 178, 192))
+        for y in range(2, h - 2):
+            t = (y - 2) / max(1, h - 5)
+            col = _lerp((210, 218, 228), (240, 244, 249), t)
+            d.line([(r, y), (w - r - 1, y)], fill=col)
+
+        # 填充区间
+        inner_w = max(1, w - 4)
+        if self._mode == "indeterminate":
+            seg_w = max(40, int(inner_w * 0.30))
+            fx0 = int((self._anim_pos - 0.30) * inner_w) + 2
+            fx1 = fx0 + seg_w
+            fx0 = max(2, fx0)
+            fx1 = min(w - 3, fx1)
+        else:
+            frac = max(0.0, min(1.0, self._val / self._max))
+            fx0 = 2
+            fx1 = 2 + int(round(inner_w * frac))
+
+        if fx1 - fx0 >= 4:
+            fill_im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            fd = ImageDraw.Draw(fill_im)
+            mid = h // 2
+            for y in range(2, h - 2):
+                if y < mid:
+                    col = _lerp((132, 188, 236), (78, 146, 208), (y - 2) / max(1, mid - 2))
+                else:
+                    col = _lerp((54, 122, 188), (88, 158, 218), (y - mid) / max(1, h - 3 - mid))
+                fd.line([(fx0, y), (fx1, y)], fill=(*col, 255))
+            fd.line([(fx0 + 2, 3), (fx1 - 2, 3)], fill=(225, 242, 255, 200))
+            msk = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(msk).rounded_rectangle([fx0, 2, fx1, h - 3], radius=max(3, r - 2), fill=255)
+            im.paste(fill_im, (0, 0), msk)
+
+        self._im_ref = ImageTk.PhotoImage(im)
+        self.delete("all")
+        self.create_image(0, 0, anchor="nw", image=self._im_ref)
+
+
+class ClassicCheckToggle(tk.Canvas):
+    """经典拟物光泽勾选框（替代原生 Win95 tk.Checkbutton，与银白玻璃界面浑然一体）。"""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        text: str,
+        variable: tk.BooleanVar,
+        command: Callable[[], None] | None = None,
+        font: tuple = ("Microsoft YaHei UI", 8),
+        fg: str = "#2C323B",
+        parent_bg: str = "#FFFFFF",
+    ):
+        f_obj = tkfont.Font(family=font[0], size=font[1], weight=font[2] if len(font) > 2 else "normal")
+        tw = f_obj.measure(text)
+        th = max(20, f_obj.metrics("linespace") + 4)
+        super().__init__(parent, width=tw + 24, height=th, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
+        self._text = text
+        self._var = variable
+        self._cmd = command
+        self._font = font
+        self._fg = fg
+        self._h_px = th
+        self._hover = False
+        self._redraw()
+        self.bind("<Button-1>", self._toggle)
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+
+    def _set_hover(self, st: bool):
+        if self._hover != st:
+            self._hover = st
+            self._redraw()
+
+    def _toggle(self, _e=None):
+        self._var.set(not bool(self._var.get()))
+        self._redraw()
+        if self._cmd:
+            self._cmd()
+
+    def _redraw(self):
+        self.delete("all")
+        cy = self._h_px // 2
+        checked = bool(self._var.get())
+        x0, y0, x1, y1 = 2, cy - 7, 16, cy + 7
+        if checked:
+            self.create_rectangle(x0, y0, x1, y1, fill="#2F72A8", outline="#1F5380", width=1)
+            self.create_line(x0 + 1, y0 + 1, x1 - 1, y0 + 1, fill="#7CB4E2")
+            self.create_line(x0 + 3, cy, x0 + 6, cy + 4, x1 - 3, cy - 4, fill="#FFFFFF", width=2)
+        else:
+            bd = "#6E98C2" if self._hover else "#A6B0BE"
+            self.create_rectangle(x0, y0, x1, y1, fill="#F7F9FC", outline=bd, width=1)
+            self.create_line(x0 + 1, y0 + 1, x1 - 1, y0 + 1, fill="#FFFFFF")
+        self.create_text(21, cy, anchor="w", text=self._text, font=self._font, fill=self._fg)
+
+
+class ClassicHScrollbar(tk.Canvas):
+    """经典水平金属沉槽滚动条（与垂直 ClassicScrollbar 100% 视觉同源，用于暗房底部胶片带）。"""
+
+    def __init__(self, parent: tk.Misc, command: Callable | None = None, height: int = 13, parent_bg: str = "#EFF1F5"):
+        super().__init__(parent, height=height, bg="#E2E4E9", highlightthickness=0, bd=0, cursor="hand2")
+        self._cmd = command
+        self._h_px = max(12, height)
+        self._btn_w = 14
+        self._first = 0.0
+        self._last = 1.0
+        self._hover = False
+        self._drag_x: int | None = None
+        self._drag_first = 0.0
+        self._last_w = 0
+        self._track_im: ImageTk.PhotoImage | None = None
+        self._thumb_im: ImageTk.PhotoImage | None = None
+
+        self.bind("<Configure>", self._on_cfg)
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_motion)
+        self.bind("<ButtonRelease-1>", lambda _e: setattr(self, "_drag_x", None))
+
+    def _on_cfg(self, e):
+        if int(e.width) != self._last_w:
+            self._last_w = int(e.width)
+            self._redraw()
+
+    def set(self, first: str | float, last: str | float):
+        nf = max(0.0, min(1.0, float(first)))
+        nl = max(nf, min(1.0, float(last)))
+        if abs(nf - self._first) < 1e-4 and abs(nl - self._last) < 1e-4:
+            return
+        self._first, self._last = nf, nl
+        self._redraw()
+
+    def _set_hover(self, st: bool):
+        if self._hover != st:
+            self._hover = st
+            self._redraw()
+
+    def _on_press(self, event):
+        w = max(1, self.winfo_width())
+        if event.x <= self._btn_w:
+            if self._cmd:
+                self._cmd("scroll", -2, "units")
+            return
+        if event.x >= w - self._btn_w:
+            if self._cmd:
+                self._cmd("scroll", 2, "units")
+            return
+        track_w = max(1, w - self._btn_w * 2)
+        span = max(0.08, self._last - self._first)
+        x0 = self._btn_w + int(self._first * track_w)
+        x1 = self._btn_w + int(min(track_w, (self._first + span) * track_w))
+        if x0 <= event.x <= x1:
+            self._drag_x = event.x
+            self._drag_first = self._first
+        else:
+            frac = max(0.0, min(1.0 - span, (event.x - self._btn_w) / track_w - span / 2))
+            if self._cmd:
+                self._cmd("moveto", frac)
+
+    def _on_motion(self, event):
+        if self._drag_x is None or not self._cmd:
+            return
+        w = max(1, self.winfo_width())
+        track_w = max(1, w - self._btn_w * 2)
+        dx = (event.x - self._drag_x) / track_w
+        span = max(0.08, self._last - self._first)
+        target = max(0.0, min(1.0 - span, self._drag_first + dx))
+        self._cmd("moveto", target)
+
+    def _redraw(self):
+        self.delete("all")
+        w = self.winfo_width()
+        h = self._h_px
+        if w < 48:
+            return
+        bw = self._btn_w
+        tr = Image.new("RGB", (w, h), (224, 226, 231))
+        td = ImageDraw.Draw(tr)
+        for y in range(h):
+            t = y / max(1, h - 1)
+            col = _lerp((208, 212, 218), (238, 240, 244), min(1.0, t * 1.4))
+            td.line([(0, y), (w, y)], fill=col)
+        td.line([(0, 0), (w, 0)], fill=(184, 188, 196))
+        td.line([(0, h - 1), (w, h - 1)], fill=(196, 200, 208))
+        for bx0 in (0, w - bw):
+            td.rectangle([bx0, 0, bx0 + bw - 1, h - 1], fill=(238, 240, 245), outline=(182, 187, 196))
+        self._track_im = ImageTk.PhotoImage(tr)
+        self.create_image(0, 0, anchor="nw", image=self._track_im)
+        cy = h // 2
+        self.create_polygon(4, cy, 9, cy - 3, 9, cy + 3, fill="#5D82A6", outline="")
+        self.create_polygon(w - 5, cy, w - 10, cy - 3, w - 10, cy + 3, fill="#5D82A6", outline="")
+        if (self._last - self._first) >= 0.999:
+            return
+        track_w = max(1, w - bw * 2)
+        span = max(0.08, self._last - self._first)
+        x0 = bw + int(self._first * track_w)
+        x1 = min(w - bw - 1, max(x0 + 28, bw + int((self._first + span) * track_w)))
+        tw = max(20, x1 - x0)
+        th = h - 2
+        th_im = Image.new("RGB", (tw, th), (242, 244, 248))
+        thd = ImageDraw.Draw(th_im)
+        c_t = (255, 255, 255) if not self._hover else (246, 251, 255)
+        c_b = (214, 218, 225) if not self._hover else (196, 214, 234)
+        for y in range(th):
+            col = _lerp(c_t, c_b, y / max(1, th - 1))
+            thd.line([(0, y), (tw, y)], fill=col)
+        thd.rectangle([0, 0, tw - 1, th - 1], outline=((132, 162, 194) if self._hover else (172, 177, 186)))
+        self._thumb_im = ImageTk.PhotoImage(th_im)
+        self.create_image(x0, 1, anchor="nw", image=self._thumb_im)
+
+
 class ClassicScrollbar(tk.Canvas):
     """1:1 复刻 经典 15px 金属沉槽垂直滚动条（上下钢蓝箭头帽 + 3D 圆柱瓷白滑块）。"""
 
@@ -800,39 +1247,68 @@ def render_classic_green_glyph(kind: str, size: int = 14, active: bool = False) 
     return ImageTk.PhotoImage(im.resize((size, size), Image.Resampling.LANCZOS))
 
 
+def render_glossy_star_icon(size: int = 16, starred: bool = False) -> ImageTk.PhotoImage:
+    """2× 超采样立体拟物五角星收藏图标（已收藏：暖金高光立体星；未收藏：拉丝银浮雕星）。"""
+    import math
+    s = max(12, int(size))
+    hi = s * 2
+    im = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    cx, cy = hi / 2.0, hi / 2.0 + 0.5
+    r_out = hi * 0.44
+    r_in = hi * 0.20
+    pts: list[tuple[float, float]] = []
+    for k in range(10):
+        ang = -math.pi / 2.0 + k * math.pi / 5.0
+        r = r_out if k % 2 == 0 else r_in
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    # 柔和底投影
+    sh_pts = [(x, y + 1.4) for (x, y) in pts]
+    dr.polygon(sh_pts, fill=(0, 0, 0, 55))
+    if starred:
+        dr.polygon(pts, fill=(245, 176, 30, 255), outline=(176, 108, 8, 255))
+        # 上半高光星面（拟物玻璃质感）
+        top_pts = [(cx + (x - cx) * 0.68, cy + (y - cy) * 0.68 - 1.2) for (x, y) in pts]
+        dr.polygon(top_pts, fill=(255, 224, 102, 200))
+    else:
+        dr.polygon(pts, fill=(224, 230, 238, 255), outline=(136, 146, 160, 255))
+        top_pts = [(cx + (x - cx) * 0.66, cy + (y - cy) * 0.66 - 1.0) for (x, y) in pts]
+        dr.polygon(top_pts, fill=(250, 252, 255, 220))
+    out = im.resize((s, s), Image.Resampling.LANCZOS)
+    return ImageTk.PhotoImage(out)
+
+
 class ClassicFilterBar(tk.Frame):
-    """1:1 复刻 经典 顶栏「过滤器」：上方小灰字标题 + 下方 22px 翡翠绿图标分段条（带防抖悬停提示）。"""
+    """常用快捷过滤器分段条：与左侧看图模式条完全等高，支持小/中/大界面缩放，清晰图标 + 简短标签一键直达。"""
 
     def __init__(
         self,
         parent: tk.Misc,
         items: list[tuple[str, str, bool, Callable[[], None]]],
         parent_bg: str = "#ECEEEF",
+        height: int = 29,
+        icon_size: int = 16,
+        font: tuple = ("Microsoft YaHei UI", 8),
+        short_labels: dict[str, str] | None = None,
     ):
         super().__init__(parent, bg=parent_bg)
-        self._tip_lbl = tk.Label(self, text="过滤器", font=("Microsoft YaHei UI", 8), bg=parent_bg, fg="#808892")
-        self._tip_lbl.pack(anchor="w", padx=2, pady=(0, 1))
-
+        lbl_map = short_labels or {"star": "星标", "gps": "GPS", "notes": "笔记", "linked": "已关联"}
         seg_items = []
-        self._tooltips: list[str] = []
         self._glyph_refs: list[ImageTk.PhotoImage] = []
-        for key, tip, is_act, cb in items:
-            gl = render_classic_green_glyph(key, 13, active=is_act)
+        for key, _tip, is_act, cb in items:
+            gl = render_classic_green_glyph(key, max(12, int(icon_size)), active=is_act)
             self._glyph_refs.append(gl)
-            self._tooltips.append(tip)
-            seg_items.append((key, "", gl, is_act, cb))
+            seg_items.append((key, lbl_map.get(key, ""), gl, is_act, cb))
 
-        self._bar = ClassicSegmentedBar(self, items=seg_items, height=22, radius=3, font=("Microsoft YaHei UI", 8), parent_bg=parent_bg)
-        self._bar.pack(anchor="w")
-        self._bar.bind("<Motion>", self._on_bar_motion, add="+")
-        self._bar.bind("<Leave>", lambda _e: self._tip_lbl.config(text="过滤器", fg="#808892"), add="+")
-
-    def _on_bar_motion(self, event):
-        idx = self._bar._hit_index(event.x)
-        if 0 <= idx < len(self._tooltips):
-            self._tip_lbl.config(text=f"过滤：{self._tooltips[idx]}", fg="#3A6B42")
-        else:
-            self._tip_lbl.config(text="过滤器", fg="#808892")
+        self._bar = ClassicSegmentedBar(
+            self,
+            items=seg_items,
+            height=height,
+            radius=6,
+            font=font,
+            parent_bg=parent_bg,
+        )
+        self._bar.pack(anchor="center")
 
 
 class ClassicSplitter(tk.Canvas):
@@ -901,12 +1377,14 @@ class ZoomPanCanvas(tk.Canvas):
         on_zoom_change: Callable[[str], None] | None = None,
         on_double_click: Callable[[], None] | None = None,
         bare_wheel_zoom: bool = False,
+        on_bare_wheel: Callable[[int], None] | None = None,
     ):
         super().__init__(parent, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         self._bg = bg
         self._on_zoom_change = on_zoom_change
         self._on_double_click = on_double_click
         self._bare_wheel_zoom = bare_wheel_zoom
+        self._on_bare_wheel = on_bare_wheel
 
         self._pil: Image.Image | None = None
         self._tk_im: ImageTk.PhotoImage | None = None
@@ -920,6 +1398,9 @@ class ZoomPanCanvas(tk.Canvas):
         self._drag_last: tuple[int, int] | None = None
         self._hq_job: str | None = None
         self._cfg_job: str | None = None
+        self._last_cfg_size: tuple[int, int] = (0, 0)
+        self._last_zoom_txt: str = ""
+        self._last_wheel_ts: float = 0.0
 
         self.bind("<Configure>", self._on_configure)
         self.bind("<MouseWheel>", self._on_wheel)
@@ -948,7 +1429,7 @@ class ZoomPanCanvas(tk.Canvas):
         pct = int(round(self.current_scale() * 100))
         return f"适应 ({pct}%)" if self._fit_mode else f"{pct}%"
 
-    def set_image(self, pil_im: Image.Image | None, reset_view: bool = True, error_text: str = "无法加载预览图"):
+    def set_image(self, pil_im: Image.Image | None, reset_view: bool = True, error_text: str = "无法加载预览图", fast: bool = False):
         self._pil = pil_im
         if pil_im is None:
             if self._img_id is not None:
@@ -974,7 +1455,9 @@ class ZoomPanCanvas(tk.Canvas):
         else:
             self._cx = max(0.0, min(float(pil_im.width), self._cx))
             self._cy = max(0.0, min(float(pil_im.height), self._cy))
-        self._render(fast=False)
+        self._render(fast=fast)
+        if fast:
+            self._schedule_hq()
 
     def set_fit(self):
         if self._pil is None:
@@ -1049,7 +1532,10 @@ class ZoomPanCanvas(tk.Canvas):
 
     def _notify_zoom(self):
         if self._on_zoom_change:
-            self._on_zoom_change(self.zoom_label())
+            txt = self.zoom_label()
+            if txt != self._last_zoom_txt:
+                self._last_zoom_txt = txt
+                self._on_zoom_change(txt)
 
     def _render(self, fast: bool = False):
         if self._pil is None or not self.winfo_exists():
@@ -1062,13 +1548,14 @@ class ZoomPanCanvas(tk.Canvas):
         self._clamp_center()
         iw, ih = self._pil.width, self._pil.height
 
-        # 计算可视区域在原图中的精确裁剪框，只对可见视口做缩放（400% 也 <5ms）
+        # 计算可视区域在原图中的精确裁剪框（floor/ceil 对齐消除拖动与缩放时的 1-2px 抖动）
+        import math
         half_w = (vw / 2.0) / max(0.01, sc)
         half_h = (vh / 2.0) / max(0.01, sc)
-        x0 = max(0, int(self._cx - half_w))
-        y0 = max(0, int(self._cy - half_h))
-        x1 = min(iw, int(self._cx + half_w) + 1)
-        y1 = min(ih, int(self._cy + half_h) + 1)
+        x0 = max(0, int(math.floor(self._cx - half_w)))
+        y0 = max(0, int(math.floor(self._cy - half_h)))
+        x1 = min(iw, int(math.ceil(self._cx + half_w)))
+        y1 = min(ih, int(math.ceil(self._cy + half_h)))
         if x1 <= x0 or y1 <= y0:
             return
 
@@ -1089,10 +1576,16 @@ class ZoomPanCanvas(tk.Canvas):
             self.coords(self._img_id, px, py)
 
         pannable = (iw * sc > vw + 2) or (ih * sc > vh + 2)
-        self.configure(cursor="fleur" if pannable else "hand2")
+        want_cur = "fleur" if pannable else "hand2"
+        if str(self.cget("cursor")) != want_cur:
+            self.configure(cursor=want_cur)
         self._notify_zoom()
 
-    def _on_configure(self, _e):
+    def _on_configure(self, e):
+        sz = (int(e.width), int(e.height))
+        if sz == self._last_cfg_size:
+            return
+        self._last_cfg_size = sz
         if self._pil is None:
             return
         if self._cfg_job is not None:
@@ -1107,12 +1600,18 @@ class ZoomPanCanvas(tk.Canvas):
             return
         # Windows Tk: Ctrl=0x0004, Alt=0x20000 或 0x0008
         has_mod = bool(event.state & (0x0004 | 0x0008 | 0x20000))
-        if not has_mod and not self._bare_wheel_zoom:
-            return
-        steps = event.delta / 120.0
-        factor = 1.18 ** steps
-        self.zoom_by(factor, anchor_x=event.x, anchor_y=event.y, fast=True)
-        return "break"
+        if has_mod or self._bare_wheel_zoom:
+            steps = event.delta / 120.0
+            factor = 1.18 ** steps
+            self.zoom_by(factor, anchor_x=event.x, anchor_y=event.y, fast=True)
+            return "break"
+        if self._on_bare_wheel is not None:
+            import time
+            now = time.monotonic()
+            if now - self._last_wheel_ts >= 0.075:
+                self._last_wheel_ts = now
+                self._on_bare_wheel(-1 if event.delta > 0 else 1)
+            return "break"
 
     def _on_press(self, event):
         if self._pil is None:
