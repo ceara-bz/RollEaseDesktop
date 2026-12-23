@@ -3022,6 +3022,10 @@ class RollEaseDesktopApp(tk.Tk):
         compare_orig = [False]
         split_compare = [False]
         split_ratio = [0.5]
+        # 2026-12-24 九宫格裁切编辑态（见下方 _start_crop / overlay）：
+        crop_editing = [False]
+        crop_drag_state: list[dict | None] = [None]
+        crop_overlay_refresh: list = [None]
         pick_mode = [None]  # None | "base" | "neutral"
         base_pil_cache: list[Image.Image | None] = [None]
         cur_path_ref: list[Path | None] = [cur_path]
@@ -3105,7 +3109,11 @@ class RollEaseDesktopApp(tk.Tk):
         zoom_cv = ZoomPanCanvas(
             img_wrap,
             bg=dk_canvas_bg,
-            on_zoom_change=lambda txt: zoom_lbl.config(text=txt) if zoom_lbl.winfo_exists() else None,
+            # 每次 _render（含平移/缩放）都刷新裁切九宫格；非裁切态 refresh 为空，开销为 0。
+            on_zoom_change=lambda txt: (
+                zoom_lbl.config(text=txt) if zoom_lbl.winfo_exists() else None,
+                crop_overlay_refresh[0]() if crop_overlay_refresh[0] is not None else None,
+            ),
             bare_wheel_zoom=False,
             on_bare_wheel=(lambda d: _select_filmstrip_idx(cur_idx_ref[0] + d)) if photos else None,
         )
@@ -3177,7 +3185,6 @@ class RollEaseDesktopApp(tk.Tk):
         hist_cv.bind("<Configure>", _on_hist_cfg)
 
         load_token = [0]
-        refine_job: list[str | None] = [None]
         if not hasattr(self, "_darkroom_scan_cache"):
             self._darkroom_scan_cache: OrderedDict[tuple[str, int, bool], Image.Image] = OrderedDict()
 
@@ -3185,12 +3192,19 @@ class RollEaseDesktopApp(tk.Tk):
             if not zoom_cv.winfo_exists():
                 return
             if compare_orig[0]:
-                zoom_cv.set_image(src_im, reset_view=reset_view, fast=fast)
+                zoom_cv.set_image(src_im, reset_view=reset_view, fast=fast, schedule_hq=False)
                 if not fast:
                     _draw_histogram(src_im)
             else:
-                work_src = make_fast_proxy_image(src_im, max_side=640) if fast else src_im
-                out_im = develop_image(work_src, self._darkroom_params)
+                work_src = make_fast_proxy_image(src_im, max_side=480) if fast else src_im
+                # 裁切编辑时显示「旋转/拉直后、裁切前」的整幅图 + 九宫格，否则拖动看不到框外部分；
+                # 九宫格确认「完成裁切」后才应用 crop_box。仅临时 params 副本，不改用户设置。
+                params_for_preview = self._darkroom_params
+                if crop_editing[0]:
+                    params_for_preview = DarkroomParams.from_dict(self._darkroom_params.to_dict())
+                    params_for_preview.crop_box = None
+                    params_for_preview.crop_aspect = "free"
+                out_im = develop_image(work_src, params_for_preview)
                 if fast and max(work_src.width, work_src.height) > 0 and max(src_im.width, src_im.height) != max(work_src.width, work_src.height):
                     # 保持逻辑分辨率与 1200px 恒定一致（<1.5ms），彻底消灭拖动滑块时画面忽大忽小跳动！
                     up_ratio = max(src_im.width, src_im.height) / float(max(work_src.width, work_src.height))
@@ -3204,17 +3218,28 @@ class RollEaseDesktopApp(tk.Tk):
                     comp.paste(orig_g.crop((0, 0, cut_x, out_im.height)), (0, 0))
                     dr_s = ImageDraw.Draw(comp)
                     dr_s.line([(cut_x, 0), (cut_x, out_im.height)], fill=(255, 210, 80), width=2)
-                    zoom_cv.set_image(comp, reset_view=reset_view, fast=fast)
+                    zoom_cv.set_image(comp, reset_view=reset_view, fast=fast, schedule_hq=False)
                 else:
-                    zoom_cv.set_image(out_im, reset_view=reset_view, fast=fast)
+                    zoom_cv.set_image(out_im, reset_view=reset_view, fast=fast, schedule_hq=False)
                 if not fast:
                     _draw_histogram(out_im)
             if not fast:
                 _persist_roll_params()
 
+        def _cancel_pending_preview():
+            """取消未执行的预览任务（fast/精修/旧 refine），避免松手后旧任务再覆盖新画面造成闪烁。"""
+            if self._darkroom_render_job is not None:
+                try:
+                    self.after_cancel(self._darkroom_render_job)
+                except Exception:
+                    pass
+                self._darkroom_render_job = None
         def _render_preview(reset_view: bool = False, fast: bool = False):
             if not zoom_cv.winfo_exists():
                 return
+            # 任何一次精修/直接刷新都先作废尚未执行的 fast 预览：松手时只出一次精修，绝不再闪回代理图。
+            if not fast:
+                _cancel_pending_preview()
             p_now = cur_path_ref[0]
             if p_now is None or not p_now.exists():
                 zoom_cv.set_image(None, error_text="点击左上角「打开单张底片」或在左侧选择胶卷")
@@ -3248,7 +3273,7 @@ class RollEaseDesktopApp(tk.Tk):
                                 else detect_inner_frame_box(np.asarray(im_loaded.convert("RGB"), dtype=np.float32) / 255.0)
                             )
                             im_loaded.info["_auto_roi"] = roi2
-                            make_fast_proxy_image(im_loaded, max_side=640)
+                            make_fast_proxy_image(im_loaded, max_side=480)
                         except Exception as exc:
                             err_msg = str(exc)
                             self._post_ui(lambda: zoom_cv.set_image(None, error_text=f"读取失败：{err_msg}") if (zoom_cv.winfo_exists() and load_token[0] == my_tok) else None)
@@ -3288,20 +3313,13 @@ class RollEaseDesktopApp(tk.Tk):
             _apply_loaded_source(base_pil_cache[0], reset_view=reset_view, fast=fast)
 
         def _schedule_preview():
-            if self._darkroom_render_job is not None:
-                try:
-                    self.after_cancel(self._darkroom_render_job)
-                except Exception:
-                    pass
-            if refine_job[0] is not None:
-                try:
-                    self.after_cancel(refine_job[0])
-                except Exception:
-                    pass
-                refine_job[0] = None
-            # 拖动中用 640px 极速代理刷新（~25ms），松手停顿 220ms 后自动 1200px 锐化 + 刷新直方图 + 落盘
-            self._darkroom_render_job = self.after(35, lambda: _render_preview(False, fast=True))
-            refine_job[0] = self.after(220, lambda: _render_preview(False, fast=False))
+            """拖动中只用 480px 快速代理刷新；不再自动排 220ms 精修（以前会与 release 的精修互相打架 → 闪）。"""
+            _cancel_pending_preview()
+            def _run_fast_once():
+                self._darkroom_render_job = None
+                _render_preview(False, fast=True)
+            # 25ms 合并快速连续滑条事件；松手时 on_release 的 1200 精修会作废这里未执行的任务。
+            self._darkroom_render_job = self.after(25, _run_fast_once)
 
         def _select_filmstrip_idx(nxt: int):
             if not photos:
@@ -3366,23 +3384,321 @@ class RollEaseDesktopApp(tk.Tk):
         for sym_t, fn_t in (("↺", lambda: _rot_step(-90.0)), ("↻", lambda: _rot_step(90.0)), ("⇆", lambda: _toggle_flip("h")), ("⇅", lambda: _toggle_flip("v"))):
             ClassicPillButton(bar_mid, text=sym_t, height=cb_h, width=self._px(28), radius=5, font=cb_f, parent_bg=dk_bar, command=fn_t).pack(side="left", padx=1)
 
-        # 裁剪比例循环
+        # ---- 2026-12-24 裁切：模式菜单 + 九宫格可拖裁切框 ----
+        # 旧实现只有一个循环按钮，点一下只能自动中心裁到固定比例（用户反馈「几个模式固定裁切大小」）。
+        # 现在：点「裁切」→ 选模式（不锁定 / 1:1 / 4:3 / 3:2 / 2:3 / 3:4）→ 显示裁切前整幅 + 九宫格框，
+        # 可拖四角改大小（锁比例）、框内拖动位置、框外拉新框；点「完成裁切」才真正裁剪输出。
         crop_modes = ["free", "3:2", "4:3", "1:1", "2:3", "3:4"]
+        crop_mode_names = {"free": "不锁定比例", "3:2": "3:2 横", "4:3": "4:3 横", "1:1": "1:1 方形", "2:3": "2:3 竖", "3:4": "3:4 竖"}
+        crop_ratio_map = {"3:2": 1.5, "4:3": 4.0 / 3.0, "1:1": 1.0, "2:3": 2.0 / 3.0, "3:4": 0.75}
         crop_slot = tk.Frame(bar_mid, bg=dk_bar)
         crop_slot.pack(side="left", padx=2)
+
+        def _crop_box_sorted():
+            b = self._darkroom_params.crop_box
+            if b is None:
+                return (0.0, 0.0, 1.0, 1.0)
+            x0, y0, x1, y1 = (float(v) for v in b)
+            return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+        def _crop_canvas_rect():
+            pil = zoom_cv._pil
+            if pil is None:
+                return None
+            vw, vh = max(1, zoom_cv.winfo_width()), max(1, zoom_cv.winfo_height())
+            sc = zoom_cv.current_scale()
+            W, H = max(1, pil.width), max(1, pil.height)
+            bx0, by0, bx1, by1 = _crop_box_sorted()
+            sx0 = vw / 2.0 + (bx0 * W - zoom_cv._cx) * sc
+            sy0 = vh / 2.0 + (by0 * H - zoom_cv._cy) * sc
+            sx1 = vw / 2.0 + (bx1 * W - zoom_cv._cx) * sc
+            sy1 = vh / 2.0 + (by1 * H - zoom_cv._cy) * sc
+            return (sx0, sy0, sx1, sy1)
+
+        def _crop_overlay_redraw():
+            if not zoom_cv.winfo_exists():
+                return
+            zoom_cv.delete("crop_overlay")
+            if not crop_editing[0]:
+                return
+            rect = _crop_canvas_rect()
+            if rect is None:
+                return
+            sx0, sy0, sx1, sy1 = rect
+            if sx1 < sx0:
+                sx0, sx1 = sx1, sx0
+            if sy1 < sy0:
+                sy0, sy1 = sy1, sy0
+            vw, vh = max(1, zoom_cv.winfo_width()), max(1, zoom_cv.winfo_height())
+            lx, ly = max(0.0, min(float(vw), sx0)), max(0.0, min(float(vh), sy0))
+            rx, ry = max(0.0, min(float(vw), sx1)), max(0.0, min(float(vh), sy1))
+            if rx < lx:
+                rx = lx
+            if ry < ly:
+                ry = ly
+            # 框外暗化（50% 点阵，不用 alpha 也能清楚区分要保留的区域）
+            def _shade(x0, y0, x1, y1):
+                if x1 - x0 > 0.5 and y1 - y0 > 0.5:
+                    zoom_cv.create_rectangle(x0, y0, x1, y1, fill="#000000", outline="",
+                                             stipple="gray50", tags="crop_overlay")
+            _shade(0, 0, vw, ly)
+            _shade(0, ry, vw, vh)
+            _shade(0, ly, lx, ry)
+            _shade(rx, ly, vw, ry)
+            if rx - lx > 4 and ry - ly > 4:
+                # 九宫格三分构图线
+                for frac in (1.0 / 3.0, 2.0 / 3.0):
+                    gx = sx0 + (sx1 - sx0) * frac
+                    gy = sy0 + (sy1 - sy0) * frac
+                    zoom_cv.create_line(gx, sy0, gx, sy1, fill="#0F172A", width=1, tags="crop_overlay")
+                    zoom_cv.create_line(gx, sy0, gx, sy1, fill="#FFFFFF", width=1, dash=(4, 4), tags="crop_overlay")
+                    zoom_cv.create_line(sx0, gy, sx1, gy, fill="#0F172A", width=1, tags="crop_overlay")
+                    zoom_cv.create_line(sx0, gy, sx1, gy, fill="#FFFFFF", width=1, dash=(4, 4), tags="crop_overlay")
+                # 边框 + 四角拖拽手柄
+                zoom_cv.create_rectangle(sx0, sy0, sx1, sy1, outline="#0F172A", width=3, tags="crop_overlay")
+                zoom_cv.create_rectangle(sx0, sy0, sx1, sy1, outline="#FFFFFF", width=1, tags="crop_overlay")
+                for cx_h, cy_h in ((sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)):
+                    zoom_cv.create_rectangle(cx_h - 5, cy_h - 5, cx_h + 5, cy_h + 5,
+                                             fill="#FFFFFF", outline="#0F172A", width=2, tags="crop_overlay")
+
+        crop_overlay_refresh[0] = _crop_overlay_redraw
+
         def _build_crop_btn():
             for w in crop_slot.winfo_children():
                 w.destroy()
-            cur_c = self._darkroom_params.crop_aspect or "free"
-            txt_c = f"裁剪:{'自由' if cur_c == 'free' else cur_c}"
-            ClassicPillButton(crop_slot, text=txt_c, height=cb_h, radius=5, font=cb_f, parent_bg=dk_bar, command=_cycle_crop).pack()
-        def _cycle_crop():
-            cur_c = self._darkroom_params.crop_aspect or "free"
-            nxt_c = crop_modes[(crop_modes.index(cur_c) + 1) % len(crop_modes)] if cur_c in crop_modes else "3:2"
-            self._darkroom_params.crop_aspect = nxt_c
-            self._darkroom_params.crop_box = None
+            if crop_editing[0]:
+                txt_c = "✓ 完成裁切"
+                ClassicPillButton(crop_slot, text=txt_c, variant="blue", height=cb_h, radius=5,
+                                  font=cb_f, parent_bg=dk_bar, command=_on_crop_button_click).pack()
+            else:
+                cur_c = self._darkroom_params.crop_aspect or "free"
+                txt_c = f"裁切·{('自由' if cur_c == 'free' else cur_c)} ▾"
+                ClassicPillButton(crop_slot, text=txt_c, height=cb_h, radius=5,
+                                  font=cb_f, parent_bg=dk_bar, command=_on_crop_button_click).pack()
+
+        def _crop_select_mode(mode_key):
+            """选择裁切比例并进入九宫格编辑。保存旧 crop_box；在模式变化时把它调整为最大化且居中。"""
+            self._darkroom_params.crop_aspect = mode_key
+            if not crop_editing[0]:
+                crop_editing[0] = True
+            if self._darkroom_params.crop_box is None:
+                self._darkroom_params.crop_box = (0.0, 0.0, 1.0, 1.0)
+            # 关掉对比/原图/吸管，避免覆盖层和切图互抢
+            compare_orig[0] = False
+            split_compare[0] = False
+            try:
+                split_scale.pack_forget()
+                _rebuild_compare_btns()
+            except Exception:
+                pass
+            pick_mode[0] = None
+            try:
+                _refresh_eyedropper_pills()
+            except Exception:
+                pass
+            crop_drag_state[0] = None
             _build_crop_btn()
-            _render_preview(False)
+            # 先切到「裁切前整幅（旋转/拉直之后）」再按当前整幅计算比例框
+            _render_preview(True, fast=False)
+            _fit_crop_box_to_aspect(mode_key)
+            _crop_overlay_redraw()
+            zoom_cv.config(cursor="crosshair")
+            pick_hint_var.set("拖四角改大小 / 框内拖动位置 / 框外拉新框；点「完成裁切」应用")
+
+        def _fit_crop_box_to_aspect(mode_key):
+            pil = zoom_cv._pil
+            if pil is None:
+                return
+            W, H = max(1, pil.width), max(1, pil.height)
+            bx0, by0, bx1, by1 = _crop_box_sorted()
+            R = crop_ratio_map.get(mode_key)
+            if R is None:
+                self._darkroom_params.crop_box = (round(bx0, 6), round(by0, 6), round(bx1, 6), round(by1, 6))
+                return
+            w, h = (bx1 - bx0) * W, (by1 - by0) * H
+            if w <= 1 or h <= 1:
+                w, h = float(W), float(H)
+            if w / h > R:
+                w = h * R
+            else:
+                h = w / R
+            w, h = min(w, float(W)), min(h, float(H))
+            cx = (bx0 + bx1) * W / 2.0
+            cy = (by0 + by1) * H / 2.0
+            px0 = min(max(0.0, cx - w / 2.0), max(0.0, W - w))
+            py0 = min(max(0.0, cy - h / 2.0), max(0.0, H - h))
+            self._darkroom_params.crop_box = (
+                round(px0 / W, 6), round(py0 / H, 6),
+                round(min(W, px0 + w) / W, 6), round(min(H, py0 + h) / H, 6),
+            )
+
+        def _finish_crop_edit():
+            if not crop_editing[0]:
+                return
+            crop_editing[0] = False
+            crop_drag_state[0] = None
+            zoom_cv.delete("crop_overlay")
+            zoom_cv.config(cursor="hand2")
+            _build_crop_btn()
+            _render_preview(True, fast=False)
+            cur_c = self._darkroom_params.crop_aspect or "free"
+            pick_hint_var.set(f"裁切已应用（{('自由' if cur_c == 'free' else cur_c)}）")
+
+        def _clear_crop():
+            self._darkroom_params.crop_aspect = "free"
+            self._darkroom_params.crop_box = None
+            if crop_editing[0]:
+                crop_editing[0] = False
+                crop_drag_state[0] = None
+                zoom_cv.delete("crop_overlay")
+                zoom_cv.config(cursor="hand2")
+                _build_crop_btn()
+            _render_preview(True, fast=False)
+
+        def _open_crop_menu():
+            cur_c = self._darkroom_params.crop_aspect or "free"
+            menu = tk.Menu(self, tearoff=0)
+            for mkey in crop_modes:
+                mark = "✓ " if (cur_c == mkey) else "   "
+                menu.add_command(label=f"{mark}{crop_mode_names[mkey]}", command=lambda k=mkey: _crop_select_mode(k))
+            menu.add_separator()
+            menu.add_command(label="重置裁切（恢复全图）", command=_clear_crop)
+            menu.tk_popup(crop_slot.winfo_rootx(), crop_slot.winfo_rooty() + crop_slot.winfo_height())
+
+        def _on_crop_button_click():
+            if crop_editing[0]:
+                _finish_crop_edit()
+            else:
+                _open_crop_menu()
+
+        def _crop_hit_test(ex, ey):
+            rect = _crop_canvas_rect()
+            if rect is None:
+                return None
+            sx0, sy0, sx1, sy1 = rect
+            tol = 12
+            for nm, cx_h, cy_h in (("nw", sx0, sy0), ("ne", sx1, sy0), ("sw", sx0, sy1), ("se", sx1, sy1)):
+                if abs(ex - cx_h) <= tol and abs(ey - cy_h) <= tol:
+                    return nm
+            if sx0 < ex < sx1 and sy0 < ey < sy1:
+                return "move"
+            return "new"
+
+        def _on_crop_press(event):
+            if not crop_editing[0] or zoom_cv._pil is None:
+                return None
+            zoom_cv._drag_last = None  # 裁切时暂停 ZoomPanCanvas 的左键平移
+            kind = _crop_hit_test(event.x, event.y)
+            if kind is None:
+                return "break"
+            pil = zoom_cv._pil
+            ix, iy = _canvas_to_img_xy(event.x, event.y)
+            px = min(1.0, max(0.0, ix / max(1, pil.width)))
+            py = min(1.0, max(0.0, iy / max(1, pil.height)))
+            bx0, by0, bx1, by1 = _crop_box_sorted()
+            crop_drag_state[0] = {"kind": kind, "px0": px, "py0": py, "box": (bx0, by0, bx1, by1)}
+            return "break"
+
+        def _crop_update_from_drag(event):
+            st = crop_drag_state[0]
+            pil = zoom_cv._pil
+            if st is None or pil is None:
+                return False
+            W, H = max(1, pil.width), max(1, pil.height)
+            ix, iy = _canvas_to_img_xy(event.x, event.y)
+            px = min(1.0, max(0.0, ix / W))
+            py = min(1.0, max(0.0, iy / H))
+            bx0, by0, bx1, by1 = st["box"]
+            kind = st["kind"]
+            asp = self._darkroom_params.crop_aspect or "free"
+            R = crop_ratio_map.get(asp)
+            k = (R * float(H) / float(W)) if R else None  # 归一化坐标下锁定的宽/高
+            minw, minh = max(0.02, 18.0 / W), max(0.02, 18.0 / H)
+            if kind == "move":
+                w, h = bx1 - bx0, by1 - by0
+                nx0 = min(max(0.0, bx0 + (px - st["px0"])), 1.0 - w)
+                ny0 = min(max(0.0, by0 + (py - st["py0"])), 1.0 - h)
+                nx1, ny1 = nx0 + w, ny0 + h
+            elif kind == "new":
+                ax, ay = st["px0"], st["py0"]
+                w, h = abs(px - ax), abs(py - ay)
+                if w < minw or h < minh:
+                    return False
+                if k:
+                    if w / h > k:
+                        w = h * k
+                    else:
+                        h = w / k
+                w, h = min(w, 1.0), min(h, 1.0)
+                nx0 = ax - w if px < ax else ax
+                ny0 = ay - h if py < ay else ay
+                nx0 = min(max(0.0, nx0), 1.0 - w)
+                ny0 = min(max(0.0, ny0), 1.0 - h)
+                nx1, ny1 = nx0 + w, ny0 + h
+            else:
+                # 四角：对角点固定为 anchor
+                ax = bx1 if "w" in kind else bx0
+                ay = by1 if "n" in kind else by0
+                w, h = abs(px - ax), abs(py - ay)
+                if w < minw or h < minh:
+                    return False
+                if k:
+                    if w / h > k:
+                        w = h * k
+                    else:
+                        h = w / k
+                avail_w = ax if "w" in kind else 1.0 - ax
+                avail_h = ay if "n" in kind else 1.0 - ay
+                if w > avail_w:
+                    w = avail_w
+                    h = w / k if k else h
+                if h > avail_h:
+                    h = avail_h
+                    w = h * k if k else w
+                if w < minw or h < minh:
+                    return False
+                nx0 = ax - w if "w" in kind else ax
+                ny0 = ay - h if "n" in kind else ay
+                nx1, ny1 = nx0 + w, ny0 + h
+            self._darkroom_params.crop_box = (round(nx0, 6), round(ny0, 6), round(nx1, 6), round(ny1, 6))
+            return True
+
+        def _on_crop_motion(event):
+            if not crop_editing[0]:
+                return None
+            if crop_drag_state[0] is not None:
+                if _crop_update_from_drag(event):
+                    _crop_overlay_redraw()
+                return "break"
+            return "break"
+
+        def _on_crop_release(_event):
+            if not crop_editing[0]:
+                return None
+            if crop_drag_state[0] is not None:
+                crop_drag_state[0] = None
+                _crop_overlay_redraw()
+                try:
+                    _persist_roll_params()
+                except Exception:
+                    pass
+            return "break"
+
+        zoom_cv.bind("<Button-1>", _on_crop_press, add="+")
+        zoom_cv.bind("<B1-Motion>", _on_crop_motion, add="+")
+        zoom_cv.bind("<ButtonRelease-1>", _on_crop_release, add="+")
+        # 供自动化冒烟/其它入口触发（正常交互走裁切按钮/菜单/九宫格）
+        self._darkroom_crop_actions = {
+            "select_mode": _crop_select_mode,
+            "finish": _finish_crop_edit,
+            "clear": _clear_crop,
+            "overlay_redraw": _crop_overlay_redraw,
+            "hit_test": _crop_hit_test,
+            "canvas_rect": _crop_canvas_rect,
+            "press": _on_crop_press,
+            "motion": _on_crop_motion,
+            "release": _on_crop_release,
+        }
         _build_crop_btn()
 
         # 左右分屏对比开关 + 拟物冰蓝分割线微调滑块
@@ -3733,7 +4049,7 @@ class RollEaseDesktopApp(tk.Tk):
         _add_slider("temperature", "色温", -50.0, 50.0, 1.0, "{:+.0f}")
         _add_slider("tint", "色调", -50.0, 50.0, 1.0, "{:+.0f}")
         _add_slider("saturation", "饱和度", -50.0, 50.0, 1.0, "{:+.0f}")
-        _add_slider("rotate_deg", "角度拉直", -5.0, 5.0, 0.1, "{:+.1f}°")
+        _add_slider("rotate_deg", "旋转角度", -5.0, 5.0, 0.1, "{:+.1f}°")
         _add_slider("border_trim_pct", "裁剪黑边", 0.0, 25.0, 1.0, "{:.0f}%")
 
         auto_lvl_var = tk.BooleanVar(value=bool(self._darkroom_params.auto_levels))

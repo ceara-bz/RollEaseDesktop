@@ -1429,7 +1429,7 @@ class ZoomPanCanvas(tk.Canvas):
         pct = int(round(self.current_scale() * 100))
         return f"适应 ({pct}%)" if self._fit_mode else f"{pct}%"
 
-    def set_image(self, pil_im: Image.Image | None, reset_view: bool = True, error_text: str = "无法加载预览图", fast: bool = False):
+    def set_image(self, pil_im: Image.Image | None, reset_view: bool = True, error_text: str = "无法加载预览图", fast: bool = False, schedule_hq: bool = True):
         self._pil = pil_im
         if pil_im is None:
             if self._img_id is not None:
@@ -1456,7 +1456,9 @@ class ZoomPanCanvas(tk.Canvas):
             self._cx = max(0.0, min(float(pil_im.width), self._cx))
             self._cy = max(0.0, min(float(pil_im.height), self._cy))
         self._render(fast=fast)
-        if fast:
+        # 暗房滑条预览时传 schedule_hq=False：由外层统一在松手后做一次 1200 精修，
+        # 避免 set_image 自己 90ms 后又重绘产生「快 → 锐化 → 精修」闪烁。
+        if fast and schedule_hq:
             self._schedule_hq()
 
     def set_fit(self):
@@ -1535,7 +1537,8 @@ class ZoomPanCanvas(tk.Canvas):
             txt = self.zoom_label()
             if txt != self._last_zoom_txt:
                 self._last_zoom_txt = txt
-                self._on_zoom_change(txt)
+            # 每次 _render 都通知（平移时 label 不变，但裁切九宫格需要跟着移动）
+            self._on_zoom_change(txt)
 
     def _render(self, fast: bool = False):
         if self._pil is None or not self.winfo_exists():

@@ -816,7 +816,8 @@ def save_custom_preset(path: Path, name: str, params: DarkroomParams) -> dict[st
 def make_fast_proxy_image(pil_im: Image.Image, max_side: int = 640) -> Image.Image:
     """为暗房实时拖动滑块生成并缓存 640px 极速代理图（同步缩放 linear_f32），交互耗时降至 ~25ms。"""
     info = getattr(pil_im, "info", {}) or {}
-    cached = info.get("_proxy_640")
+    proxy_key = f"_fast_proxy_{int(max_side)}"
+    cached = info.get(proxy_key)
     if isinstance(cached, Image.Image):
         return cached
     if max(pil_im.width, pil_im.height) <= max_side:
@@ -833,7 +834,7 @@ def make_fast_proxy_image(pil_im: Image.Image, max_side: int = 640) -> Image.Ima
             for c in range(3)
         ], axis=-1)
         proxy.info["linear_f32"] = np.clip(lin_p, 0.0, 1.0)
-    pil_im.info["_proxy_640"] = proxy
+    pil_im.info[proxy_key] = proxy
     return proxy
 
 

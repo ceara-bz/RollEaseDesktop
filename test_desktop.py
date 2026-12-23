@@ -586,6 +586,41 @@ def test_ui_zoom_pan_and_zero_flash():
             win.update()
             assert win._active_zoom_canvas is not None
             assert len(win.stage_host.winfo_children()) == 1, len(win.stage_host.winfo_children())
+
+            # 2026-12-24 裁切九宫格：选模式 → overlay → 拖角约束比例 → 完成 → 清除恢复
+            zc_dk = win._active_zoom_canvas
+            ca = win._darkroom_crop_actions
+            ca["clear"]()
+            win.update()
+            assert zc_dk._pil is not None
+            ca["select_mode"]("1:1")
+            win.update()
+            assert len(zc_dk.find_withtag("crop_overlay")) > 0, "裁切模式未画九宫格"
+            cbox = win._darkroom_params.crop_box
+            Wc, Hc = zc_dk._pil.size
+            assert abs((cbox[2] - cbox[0]) * Wc - (cbox[3] - cbox[1]) * Hc) <= 2.5, cbox
+            rect = ca["canvas_rect"]()
+            assert ca["hit_test"](int(rect[0]), int(rect[1])) == "nw", rect
+            class _Ev:
+                pass
+            ev = _Ev()
+            ev.x, ev.y = int(rect[0]), int(rect[1])
+            ca["press"](ev)
+            ev.x, ev.y = int(rect[0] + 30), int(rect[1] + 20)
+            ca["motion"](ev)
+            ca["release"](ev)
+            win.update()
+            cb2 = win._darkroom_params.crop_box
+            assert cb2 != cbox, "拖角未改变 crop_box"
+            assert abs((cb2[2] - cb2[0]) * Wc - (cb2[3] - cb2[1]) * Hc) <= 2.5, cb2
+            ca["finish"]()
+            win.update()
+            assert abs(zc_dk._pil.width - zc_dk._pil.height) <= 2, zc_dk._pil.size
+            assert zc_dk.find_withtag("crop_overlay") == ()
+            ca["clear"]()
+            win.update()
+            assert win._darkroom_params.crop_box is None
+
             win.withdraw()
         finally:
             win._on_close()
