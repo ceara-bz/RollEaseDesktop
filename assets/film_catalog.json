@@ -1,0 +1,1213 @@
+{
+  "ADOX CMS 20 II": {
+    "icon": "adox_cms_20_ii",
+    "format": "135",
+    "manufacturer": "ADOX",
+    "category": "黑白负片",
+    "iso": "20"
+  },
+  "AGFA APX 100": {
+    "icon": "agfa_apx_100",
+    "format": "135",
+    "manufacturer": "AGFA",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "AGFA APX 400": {
+    "icon": "agfa_apx_400",
+    "format": "135",
+    "manufacturer": "AGFA",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "AGFA Vista Plus 200": {
+    "icon": "agfa_vista_plus_200",
+    "format": "135",
+    "manufacturer": "AGFA",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Alien Film 5203 50D": {
+    "icon": "alien_film_5203",
+    "format": "135",
+    "manufacturer": "Alien Film",
+    "category": "彩色负片",
+    "iso": "50"
+  },
+  "Alien Film 5207 250D": {
+    "icon": "alien_film_5207",
+    "format": "135",
+    "manufacturer": "Alien Film",
+    "category": "彩色负片",
+    "iso": "250"
+  },
+  "Alien Film 5219 500T": {
+    "icon": "alien_film_5219",
+    "format": "135",
+    "manufacturer": "Alien Film",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Alien Film CN800 Ultimate": {
+    "icon": "alien_film_cn800",
+    "format": "135",
+    "manufacturer": "Alien Film",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "Amber T800": {
+    "icon": "amber_t800",
+    "format": "135",
+    "manufacturer": "Amber",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "CineStill 50D": {
+    "icon": "cinestill_50d",
+    "format": "135",
+    "manufacturer": "CineStill",
+    "category": "彩色负片",
+    "iso": "50"
+  },
+  "CineStill 400D": {
+    "icon": "cinestill_400d",
+    "format": "135",
+    "manufacturer": "CineStill",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "CineStill 800T": {
+    "icon": "cinestill_800t",
+    "format": "135",
+    "manufacturer": "CineStill",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "CineStill BwXX": {
+    "icon": "cinestill_bwxx",
+    "format": "135",
+    "manufacturer": "CineStill",
+    "category": "黑白负片",
+    "iso": "250"
+  },
+  "Fomapan 100 Classic": {
+    "icon": "fomapan_100_classic",
+    "format": "135",
+    "manufacturer": "Foma",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Fomapan 200 Creative": {
+    "icon": "fomapan_200_creative",
+    "format": "135",
+    "manufacturer": "Foma",
+    "category": "黑白负片",
+    "iso": "200"
+  },
+  "Fomapan 400 Action": {
+    "icon": "fomapan_400_action",
+    "format": "135",
+    "manufacturer": "Foma",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Fomapan R 100": {
+    "icon": "fomapan_r_100",
+    "format": "135",
+    "manufacturer": "Foma",
+    "category": "黑白反转片",
+    "iso": "100"
+  },
+  "Fuji C200": {
+    "icon": "fuji_c200",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Fuji C400": {
+    "icon": "fuji_c400",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Fuji Fujicolor 100 (业务100)": {
+    "icon": "fuji_fujicolor_100",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Fuji Natura 1600": {
+    "icon": "fuji_natura_1600",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "1600"
+  },
+  "Fuji Neopan 100 Acros II": {
+    "icon": "fuji_acros_100_ii",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Fuji PRO 400H": {
+    "icon": "fuji_pro400h",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Fuji PROVIA 100F": {
+    "icon": "fuji_provia100f",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Fuji Superia Premium 400": {
+    "icon": "fuji_superia_premium_400",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Fuji Superia X-TRA 400": {
+    "icon": "fuji_superia_xtra_400",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Fuji Velvia 50": {
+    "icon": "fuji_velvia50",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "50"
+  },
+  "Fuji Velvia 100": {
+    "icon": "fuji_velvia_100",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Harman Phoenix 200": {
+    "icon": "harman_phoenix_200",
+    "format": "135",
+    "manufacturer": "Harman",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Harman Phoenix II 200": {
+    "icon": "harman_phoenix_ii_200",
+    "format": "135",
+    "manufacturer": "Harman",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Harman Red 125": {
+    "icon": "harman_red_125",
+    "format": "135",
+    "manufacturer": "Harman",
+    "category": "彩色负片",
+    "iso": "125"
+  },
+  "Ilford Delta 100": {
+    "icon": "ilford_delta_100",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Ilford Delta 400": {
+    "icon": "ilford_delta_400",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Ilford Delta 3200": {
+    "icon": "ilford_delta_3200",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "3200"
+  },
+  "Ilford FP4 Plus 125": {
+    "icon": "ilford_fp4",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "125"
+  },
+  "Ilford HP5 Plus 400": {
+    "icon": "ilford_hp5",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Ilford Ortho Plus 80": {
+    "icon": "ilford_ortho",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "80"
+  },
+  "Ilford PAN 100": {
+    "icon": "ilford_pan100",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Ilford PAN 400": {
+    "icon": "ilford_pan400",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Ilford SFX 200": {
+    "icon": "ilford_sfx",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "200"
+  },
+  "Ilford XP2 Super 400": {
+    "icon": "ilford_xp2",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kentmere PAN 100": {
+    "icon": "kentmere_pan100",
+    "format": "135",
+    "manufacturer": "Kentmere",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Kentmere PAN 200": {
+    "icon": "kentmere_pan200",
+    "format": "135",
+    "manufacturer": "Kentmere",
+    "category": "黑白负片",
+    "iso": "200"
+  },
+  "Kentmere PAN 400": {
+    "icon": "kentmere_pan400",
+    "format": "135",
+    "manufacturer": "Kentmere",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kodak ColorPlus 200": {
+    "icon": "kodak_colorplus_200",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Kodak Double-X 5222": {
+    "icon": "kodak_double_x_5222",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "250"
+  },
+  "Kodak Ektachrome E100": {
+    "icon": "kodak_e100",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Kodak Ektacolor Pro 160": {
+    "icon": "kodak_ektacolor_pro160",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "160"
+  },
+  "Kodak Ektacolor Pro 400": {
+    "icon": "kodak_ektacolor_pro400",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Kodak Ektacolor Pro 800": {
+    "icon": "kodak_ektacolor_pro800",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "Kodak Ektapan 100": {
+    "icon": "kodak_ektapan_100",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Kodak Ektapan 400": {
+    "icon": "kodak_ektapan_400",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kodak Ektapan P3200": {
+    "icon": "kodak_ektapan_p3200",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "3200"
+  },
+  "Kodak Ektar 100": {
+    "icon": "kodak_ektar100",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Kodak Gold 200": {
+    "icon": "kodak_gold_200",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Kodak Gold 200 (新版)": {
+    "icon": "kodak_gold_200_new",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Kodak Kodacolor 100": {
+    "icon": "kodak_kodacolor_100",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Kodak Kodacolor 200": {
+    "icon": "kodak_kodacolor_200",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Kodak Portra 160": {
+    "icon": "kodak_portra_160",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "160"
+  },
+  "Kodak Portra 400": {
+    "icon": "kodak_portra_400",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Kodak Portra 800": {
+    "icon": "kodak_portra_800",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "Kodak Pro Image 100": {
+    "icon": "kodak_pro_image_100",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Kodak T-MAX 100": {
+    "icon": "kodak_tmax100",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Kodak T-MAX 400": {
+    "icon": "kodak_tmax400",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kodak T-MAX P3200": {
+    "icon": "kodak_tmaxp3200",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "3200"
+  },
+  "Kodak Tri-X 400": {
+    "icon": "kodak_tri_x_400",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kodak Tri-X 400 (新版)": {
+    "icon": "kodak_tri_x_400_new",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kodak UltraMax 400": {
+    "icon": "kodak_ultramax400",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Kodak UltraMax 400 (新版)": {
+    "icon": "kodak_ultramax400_new",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Kodak Vision3 50D (5203)": {
+    "icon": "kodak_vision3_50d",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "50"
+  },
+  "Kodak Vision3 250D (5207)": {
+    "icon": "kodak_vision3_250d",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "250"
+  },
+  "Kodak Vision3 500T (5219)": {
+    "icon": "kodak_vision3_500t",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Lomography Color Negative 400": {
+    "icon": "lomo_cn_400",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Lomography Color Negative 800": {
+    "icon": "lomo_cn_800",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "乐凯 Lucky C200": {
+    "icon": "lucky_c200",
+    "format": "135",
+    "manufacturer": "Lucky",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "乐凯 Lucky C400": {
+    "icon": "lucky_c400",
+    "format": "135",
+    "manufacturer": "Lucky",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "乐凯 Lucky SHD100": {
+    "icon": "lucky_shd100",
+    "format": "135",
+    "manufacturer": "Lucky",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "乐凯 Lucky SHD400": {
+    "icon": "lucky_shd400",
+    "format": "135",
+    "manufacturer": "Lucky",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Marix 800T": {
+    "icon": "marix_800t",
+    "format": "135",
+    "manufacturer": "Marix",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "ORWO Wolfen NC400": {
+    "icon": "orwo_wolfen_nc400",
+    "format": "135",
+    "manufacturer": "ORWO",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "ORWO Wolfen NC500": {
+    "icon": "orwo_wolfen_nc500",
+    "format": "135",
+    "manufacturer": "ORWO",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Rollei Infrared 400": {
+    "icon": "rollei_infrared_400",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Rollei Retro 400S": {
+    "icon": "rollei_retro_400s",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Rollei RPX 100": {
+    "icon": "rollei_rpx_100",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Rollei RPX 400": {
+    "icon": "rollei_rpx_400",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "上海 GP3 100": {
+    "icon": "shanghai_gp3_100",
+    "format": "135",
+    "manufacturer": "Shanghai",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "ADOX CHS 100 II": {
+    "icon": "adox_chs_100_ii",
+    "format": "135",
+    "manufacturer": "ADOX",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "ADOX HR-50": {
+    "icon": "adox_hr_50",
+    "format": "135",
+    "manufacturer": "ADOX",
+    "category": "黑白负片",
+    "iso": "50"
+  },
+  "ADOX Silvermax 100": {
+    "icon": "adox_silvermax_100",
+    "format": "135",
+    "manufacturer": "ADOX",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "ADOX Color Mission 200": {
+    "icon": "adox_color_mission_200",
+    "format": "135",
+    "manufacturer": "ADOX",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "ADOX Scala 50": {
+    "icon": "adox_scala_50",
+    "format": "135",
+    "manufacturer": "ADOX",
+    "category": "黑白反转片",
+    "iso": "50"
+  },
+  "AGFA Vista 400": {
+    "icon": "agfa_vista_plus_400",
+    "format": "135",
+    "manufacturer": "AGFA",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "AGFA Scala 200X": {
+    "icon": "agfa_scala_200x",
+    "format": "135",
+    "manufacturer": "AGFA",
+    "category": "黑白反转片",
+    "iso": "200"
+  },
+  "AgfaPhoto CT Precisa 100": {
+    "icon": "agfaphoto_ct_precisa_100",
+    "format": "135",
+    "manufacturer": "AGFA",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Ferrania P30": {
+    "icon": "ferrania_p30",
+    "format": "135",
+    "manufacturer": "Ferrania",
+    "category": "黑白负片",
+    "iso": "80"
+  },
+  "Ferrania P33": {
+    "icon": "ferrania_p33",
+    "format": "135",
+    "manufacturer": "Ferrania",
+    "category": "黑白负片",
+    "iso": "160"
+  },
+  "Film Washi F 100": {
+    "icon": "washi_f_100",
+    "format": "135",
+    "manufacturer": "Film Washi",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Film Washi W 25": {
+    "icon": "washi_w_25",
+    "format": "135",
+    "manufacturer": "Film Washi",
+    "category": "黑白负片",
+    "iso": "25"
+  },
+  "Film Washi Z 400": {
+    "icon": "washi_z_400",
+    "format": "135",
+    "manufacturer": "Film Washi",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Fomapan Retropan 320 Soft": {
+    "icon": "fomapan_retropan_320_soft",
+    "format": "135",
+    "manufacturer": "Foma",
+    "category": "黑白负片",
+    "iso": "320"
+  },
+  "Fomapan Ortho 400": {
+    "icon": "fomapan_ortho_400",
+    "format": "135",
+    "manufacturer": "Foma",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Fuji Superia 100": {
+    "icon": "fuji_superia_100",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Fuji Superia 200": {
+    "icon": "fuji_superia_200",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Fuji Superia 800": {
+    "icon": "fuji_superia_800",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "Fuji Superia 1600": {
+    "icon": "fuji_superia_1600",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "1600"
+  },
+  "Fuji Superia Venus 800": {
+    "icon": "fuji_superia_venus_800",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "Fuji Fujicolor Proplus II 200": {
+    "icon": "fuji_proplus_ii_200",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Fuji Provia 400X": {
+    "icon": "fuji_provia_400x",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "400"
+  },
+  "Fuji Velvia 100F": {
+    "icon": "fuji_velvia_100f",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Fuji Astia 100F": {
+    "icon": "fuji_astia_100f",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Fuji Sensia 200": {
+    "icon": "fuji_sensia_200",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色反转片",
+    "iso": "200"
+  },
+  "Fuji Eterna 250D": {
+    "icon": "fuji_eterna_250d",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "250"
+  },
+  "Fuji Eterna 500T": {
+    "icon": "fuji_eterna_500t",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Fuji Eterna Vivid 500T": {
+    "icon": "fuji_eterna_vivid_500t",
+    "format": "135",
+    "manufacturer": "Fuji",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Harman Phoenix 125": {
+    "icon": "harman_phoenix_125",
+    "format": "135",
+    "manufacturer": "Harman",
+    "category": "彩色负片",
+    "iso": "125"
+  },
+  "Harman Switch Azure 125": {
+    "icon": "harman_switch_azure_125",
+    "format": "135",
+    "manufacturer": "Harman",
+    "category": "彩色负片",
+    "iso": "125"
+  },
+  "Ilford Pan F Plus 50": {
+    "icon": "ilford_pan_f_plus_50",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "黑白负片",
+    "iso": "50"
+  },
+  "Ilford Ilfocolor 400 Vintage Tone": {
+    "icon": "ilford_ilfocolor_400_vintage",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Ilford Ilfocolor 400 Plus Vintage Tone": {
+    "icon": "ilford_ilfocolor_400_plus",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Ilford Ilfochrome 100": {
+    "icon": "ilford_ilfochrome_100",
+    "format": "135",
+    "manufacturer": "Ilford",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "JCH StreetPan 400": {
+    "icon": "jch_streetpan_400",
+    "format": "135",
+    "manufacturer": "JCH",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Kodak Vision3 200T (5213)": {
+    "icon": "kodak_vision3_200t",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Kodak Vision2 250D (5205)": {
+    "icon": "kodak_vision2_250d",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "250"
+  },
+  "Kodak Vision2 500T (5260)": {
+    "icon": "kodak_vision2_500t",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Kodak Verita 200D (5206)": {
+    "icon": "kodak_verita_200d",
+    "format": "135",
+    "manufacturer": "Kodak",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Kono Monolit 64": {
+    "icon": "kono_monolit_64",
+    "format": "135",
+    "manufacturer": "Kono!",
+    "category": "黑白负片",
+    "iso": "64"
+  },
+  "Kono Rekorder 100-200": {
+    "icon": "kono_rekorder_100_200",
+    "format": "135",
+    "manufacturer": "Kono!",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Kono Rotwild 400": {
+    "icon": "kono_rotwild_400",
+    "format": "135",
+    "manufacturer": "Kono!",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Kosmo Foto Mono 100": {
+    "icon": "kosmo_mono_100",
+    "format": "135",
+    "manufacturer": "Kosmo Foto",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Kosmo Foto Agent Shadow 400": {
+    "icon": "kosmo_agent_shadow_400",
+    "format": "135",
+    "manufacturer": "Kosmo Foto",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Lomography Color Negative 100": {
+    "icon": "lomo_cn_100",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Lomography Color Tiger 200": {
+    "icon": "lomo_color_tiger_200",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Lomography LomoChrome Color '92": {
+    "icon": "lomo_chrome_92",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Lomography LomoChrome Color '92 Sun-kissed": {
+    "icon": "lomo_chrome_92_sunkissed",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "LomoChrome Redscale XR 50-200": {
+    "icon": "lomo_redscale_xr",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Lomography Lobster Redscale 200": {
+    "icon": "lomo_lobster_redscale_200",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Lomography Berlin Kino 400": {
+    "icon": "lomo_berlin_kino_400",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Lomography Earl Grey 100": {
+    "icon": "lomo_earl_grey_100",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Lomography Orca 100": {
+    "icon": "lomo_orca_100",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Lomography Fantone Kino 8": {
+    "icon": "lomo_fantone_kino_8",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "8"
+  },
+  "Lomography Babylon Kino 15": {
+    "icon": "lomo_babylon_kino_15",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "15"
+  },
+  "Lomography Potsdam Kino 100": {
+    "icon": "lomo_potsdam_kino_100",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Lomography Mirage Kino 12": {
+    "icon": "lomo_mirage_kino_12",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "12"
+  },
+  "Lomography München Kino 400": {
+    "icon": "lomo_munchen_kino_400",
+    "format": "135",
+    "manufacturer": "Lomography",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "ORWO Wolfen NP100": {
+    "icon": "orwo_wolfen_np100",
+    "format": "135",
+    "manufacturer": "ORWO",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "ORWO Wolfen P400": {
+    "icon": "orwo_wolfen_p400",
+    "format": "135",
+    "manufacturer": "ORWO",
+    "category": "黑白负片",
+    "iso": "250"
+  },
+  "ORWO UN54": {
+    "icon": "orwo_un54",
+    "format": "135",
+    "manufacturer": "ORWO",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "ORWO UN75": {
+    "icon": "orwo_un75",
+    "format": "135",
+    "manufacturer": "ORWO",
+    "category": "黑白负片",
+    "iso": "320"
+  },
+  "Rollei RPX 25": {
+    "icon": "rollei_rpx_25",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "25"
+  },
+  "Rollei Retro 80S": {
+    "icon": "rollei_retro_80s",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "80"
+  },
+  "Rollei Superpan 200": {
+    "icon": "rollei_superpan_200",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "200"
+  },
+  "Rollei Ortho 25 Plus": {
+    "icon": "rollei_ortho_25_plus",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "25"
+  },
+  "Rollei Redbird 400": {
+    "icon": "rollei_redbird_400",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Rollei Crossbird 200": {
+    "icon": "rollei_crossbird_200",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "彩色反转片",
+    "iso": "200"
+  },
+  "Rollei Blackbird": {
+    "icon": "rollei_blackbird",
+    "format": "135",
+    "manufacturer": "Rollei",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Shanghai GP3 400 Pan": {
+    "icon": "shanghai_gp3_400",
+    "format": "135",
+    "manufacturer": "Shanghai",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Silberra Pan 50": {
+    "icon": "silberra_pan_50",
+    "format": "135",
+    "manufacturer": "Silberra",
+    "category": "黑白负片",
+    "iso": "50"
+  },
+  "Silberra Color 100": {
+    "icon": "silberra_color_100",
+    "format": "135",
+    "manufacturer": "Silberra",
+    "category": "彩色负片",
+    "iso": "100"
+  },
+  "Crystal 5203 50D": {
+    "icon": "crystal_5203_50d",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "50"
+  },
+  "Crystal 5207 250D": {
+    "icon": "crystal_5207_250d",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "250"
+  },
+  "Crystal 5213 200T": {
+    "icon": "crystal_5213_200t",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Crystal 5219 500T": {
+    "icon": "crystal_5219_500t",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "500"
+  },
+  "Crystal 5294 100D": {
+    "icon": "crystal_5294_100d",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色反转片",
+    "iso": "100"
+  },
+  "Crystal 5222": {
+    "icon": "crystal_5222",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "黑白负片",
+    "iso": "250"
+  },
+  "Crystal Halo Film 800T": {
+    "icon": "crystal_halo_800t",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "800"
+  },
+  "Crystal Color 400": {
+    "icon": "crystal_color_400",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "400"
+  },
+  "Crystal Fomapan 100": {
+    "icon": "crystal_fomapan_100",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "黑白负片",
+    "iso": "100"
+  },
+  "Crystal Fomapan 200": {
+    "icon": "crystal_fomapan_200",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "黑白负片",
+    "iso": "200"
+  },
+  "Crystal Fomapan 400": {
+    "icon": "crystal_fomapan_400",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "黑白负片",
+    "iso": "400"
+  },
+  "Crystal 5203 50D AHU": {
+    "icon": "crystal_ahu_50d",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "50"
+  },
+  "Crystal 5213 200T AHU": {
+    "icon": "crystal_ahu_200t",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "200"
+  },
+  "Crystal 5207 250D AHU": {
+    "icon": "crystal_ahu_250d",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "250"
+  },
+  "Crystal 5219 500T AHU": {
+    "icon": "crystal_ahu_500t",
+    "format": "135",
+    "manufacturer": "CrystalFilm",
+    "category": "彩色负片",
+    "iso": "500"
+  }
+}

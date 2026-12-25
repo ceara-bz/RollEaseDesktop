@@ -1,10 +1,10 @@
 {
-  "version": "v0.3.4",
-  "name": "RollEase Desktop v0.3.4 (Windows)",
-  "publishedAt": "2026-12-23T14:38:35Z",
-  "releaseUrl": "https://github.com/ceara-bz/RollEaseDesktop/releases/tag/v0.3.4",
-  "downloadUrl": "https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.4/RollEaseDesktop_v0.3.4_win64.exe",
-  "assetName": "RollEaseDesktop_v0.3.4_win64.exe",
-  "assetSize": 35441873,
+  "version": "v0.3.5",
+  "name": "RollEase Desktop v0.3.5 (Windows)",
+  "publishedAt": "2026-12-25T07:05:00Z",
+  "releaseUrl": "https://github.com/ceara-bz/RollEaseDesktop/releases/tag/v0.3.5",
+  "downloadUrl": "https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.5/RollEaseDesktop_v0.3.5_win64.exe",
+  "assetName": "RollEaseDesktop_v0.3.5_win64.exe",
+  "assetSize": 44876129,
   "checkedAt": "2026-12-25"
 }

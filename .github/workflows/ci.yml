@@ -16,6 +16,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Byte-compile
-        run: python -m py_compile app.py glass_theme.py sync_store.py lan_sync.py film_darkroom.py test_desktop.py version.py
+        run: python -m py_compile app.py glass_theme.py sync_store.py lan_sync.py film_darkroom.py contact_sheet_matcher.py export_sheets.py i18n.py offline_map.py webview_map.py test_desktop.py version.py
       - name: Run regression tests
         run: python test_desktop.py

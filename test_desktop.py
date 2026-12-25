@@ -6,6 +6,7 @@ import concurrent.futures
 import json
 import os
 os.environ["ROLLEASE_NO_STARTUP_PROMPT"] = "1"
+os.environ["ROLLEASE_DISABLE_WEBVIEW2"] = "1"
 import tempfile
 import urllib.error
 import urllib.request
@@ -469,6 +470,8 @@ def test_ui_zoom_pan_and_zero_flash():
             win.store = sync_store.DesktopStore(tmp / "ui_smoke.db")
             win.selected_roll_id = None
             win.store.import_local_photo_folders(pdir)
+            from i18n import LANG_EN, LANG_ZH
+            win._set_ui_lang(LANG_ZH)
             win._refresh_view()
             win.update()
 
@@ -478,6 +481,14 @@ def test_ui_zoom_pan_and_zero_flash():
             menu_w = win.nametowidget(win.cget("menu"))
             top_labels = [menu_w.entrycget(i, "label") for i in range(1, menu_w.index("end") + 1)]
             assert top_labels == ["文件", "编辑", "视图", "工具", "帮助"], top_labels
+            # 验证中英即时切换：切到 English 后菜单栏与顶栏立即变为英文
+            win._set_ui_lang(LANG_EN)
+            win.update()
+            menu_en = win.nametowidget(win.cget("menu"))
+            en_labels = [menu_en.entrycget(i, "label") for i in range(1, menu_en.index("end") + 1)]
+            assert en_labels == ["File", "Edit", "View", "Tools", "Help"], en_labels
+            win._set_ui_lang(LANG_ZH)
+            win.update()
             assert len(win.top_bar.winfo_children()) == 5, len(win.top_bar.winfo_children())
             first_row = win._left_row_registry[0][2]
             for tab in ("gps", "stock", "cameras", "sync", "albums"):
@@ -564,6 +575,21 @@ def test_ui_zoom_pan_and_zero_flash():
             win._toggle_full_side_panel()
             assert win._full_side_collapsed is False
 
+            # V0.3.4: Windows NumLock(0x0008) 开启时，裸滚轮必须切图、Ctrl+滚轮必须缩放
+            zc = win._full_viewer_ui["zoom_cv"]
+            step_calls = []
+            orig_cb = zc._on_bare_wheel
+            zc._on_bare_wheel = lambda d: step_calls.append(d)
+            zc._last_wheel_ts = 0.0
+            ev_bare_numlock = type("_Ev", (), {"delta": -120, "state": 0x0008, "x": 100, "y": 100})()
+            zc._on_wheel(ev_bare_numlock)
+            assert step_calls == [1], f"NumLock 开启时裸滚轮应切图而非缩放，实际={step_calls}"
+            s_before = zc.current_scale()
+            ev_ctrl_numlock = type("_Ev", (), {"delta": 120, "state": 0x0004 | 0x0008, "x": 100, "y": 100})()
+            zc._on_wheel(ev_ctrl_numlock)
+            assert zc.current_scale() > s_before, "Ctrl+滚轮应放大画布"
+            zc._on_bare_wheel = orig_cb
+
             # V0.2.7: 暗房模式也提供拍摄参数 HUD + 暗色侧栏参数预览；大/中/小界面模式切换正常
             win._toggle_dark_slideshow()
             win.update()
@@ -597,6 +623,30 @@ def test_ui_zoom_pan_and_zero_flash():
             ca["clear"]()
             win.update()
             assert zc_dk._pil is not None
+
+            # 2026-12-25: PS 45° 吸管图标、Win32 原生 .cur 光标（纯 ASCII 路径）与重绘不覆盖光标验证
+            from glass_theme import get_eyedropper_cursor_spec, make_eyedropper_icon
+            ed_spec = get_eyedropper_cursor_spec()
+            assert ed_spec.startswith("@") and ed_spec[1:].isascii() and Path(ed_spec[1:]).exists(), f"无效吸管光标路径: {ed_spec}"
+            ic_off = make_eyedropper_icon(14, active=False)
+            ic_on = make_eyedropper_icon(14, active=True)
+            assert ic_off.width() == 14 and ic_on.width() == 14
+            zc_dk.set_cursor_override(ed_spec)
+            zc_dk.set_image(zc_dk._pil, reset_view=False, fast=False)
+            assert str(zc_dk.cget("cursor")) == ed_spec, f"重绘后吸管光标被覆盖: {zc_dk.cget('cursor')}"
+            zc_dk.set_cursor_override(None)
+            assert str(zc_dk.cget("cursor")) in ("hand2", "fleur"), f"取消吸管后未恢复常规光标: {zc_dk.cget('cursor')}"
+
+            # 2026-12-25 (V0.3.5): 内置 173 款胶卷封面、36 款相机品牌 LOGO 与智能匹配验证
+            from sync_store import FILM_ICON_DIR
+            assert len(list(FILM_ICON_DIR.glob("film_*.webp"))) >= 170, "内置胶卷图标数量不足 170"
+            assert len(list(FILM_ICON_DIR.glob("cam_*.webp"))) >= 30, "内置相机 LOGO 数量不足 30"
+            assert win.assets.get_film_icon("Kodak Portra 400", 32) is not None
+            assert win.assets.get_film_icon("Portra 400", 32) is not None
+            assert win.assets.get_film_icon("Alien Film 5203 50D", 32) is not None
+            assert win.assets.get_film_icon("123", 32) is None, "纯数字本地相册不应误匹配胶卷图标"
+            assert win.assets.resolve_cam_logo_key("OM-1") == "olympus"
+            assert win.assets.resolve_cam_logo_key("Canon ae1") == "canon"
             ca["select_mode"]("1:1")
             win.update()
             assert len(zc_dk.find_withtag("crop_overlay")) > 0, "裁切模式未画九宫格"
@@ -950,10 +1000,19 @@ def test_darkroom_pro_exports_frame_edit_and_i18n():
         copied = export_ordered_copies([(1, p2_im), (3, p1)], tmp / "ordered")
         assert [c.name for c in copied] == ["01_b.jpg", "03_a.jpg"]
 
-        # 3. 高清 35mm 接触印样（暗房/浅色）+ EXIF 白边分享卡
+        # 3. 高清 35mm 接触印样（暗房/浅色 + 实时预览缩放 + 文件名开关 + 竖图横排/竖放切换）+ EXIF 白边分享卡
+        from export_sheets import render_contact_sheet_image
+        p_port = tmp / "portrait.jpg"
+        Image.new("RGB", (120, 200), (190, 90, 50)).save(p_port, "JPEG")
         rec = {"filmName": "Portra 400", "camera": "Nikon F3", "syncId": "sync-edit-01"}
-        cs_dark = export_contact_sheet_poster(rec, [p1, p2_im], tmp / "cs_dark.jpg", theme="dark", cols=2, date_text="2026-12-23")
-        cs_light = export_contact_sheet_poster(rec, [p1, p2_im], tmp / "cs_light.jpg", theme="light", cols=2)
+        cs_dark = export_contact_sheet_poster(rec, [p1, p_port], tmp / "cs_dark.jpg", theme="dark", cols=2, date_text="2026-12-23", show_filename=True, auto_rotate_portrait=True)
+        cs_light = export_contact_sheet_poster(rec, [p1, p_port], tmp / "cs_light.jpg", theme="light", cols=2, show_filename=False, auto_rotate_portrait=False)
+        pv_with_fn = render_contact_sheet_image(rec, [p1, p_port], theme="dark", cols=2, show_filename=True, scale=0.38, auto_rotate_portrait=True)
+        pv_no_fn = render_contact_sheet_image(rec, [p1, p_port], theme="dark", cols=2, show_filename=False, scale=0.38, auto_rotate_portrait=True)
+        pv_upright = render_contact_sheet_image(rec, [p1, p_port], theme="dark", cols=2, show_filename=True, scale=0.38, auto_rotate_portrait=False)
+        assert pv_with_fn.size == pv_no_fn.size and pv_with_fn.width < 500
+        assert pv_with_fn.tobytes() != pv_no_fn.tobytes(), "show_filename=False 应隐藏文件名并改变渲染结果"
+        assert pv_with_fn.tobytes() != pv_upright.tobytes(), "auto_rotate_portrait=False 应保持竖图竖放并改变渲染结果"
         card = export_exif_border_card(p1, rec, 1, {"focal": "50mm", "aperture": "f/2", "shutter": "1/500s", "iso": "400"}, tmp / "card.jpg")
         assert cs_dark.exists() and cs_light.exists() and card.exists()
 
@@ -975,8 +1034,8 @@ def test_darkroom_pro_exports_frame_edit_and_i18n():
             store.conn.close()
 
     # 5. 双语 i18n
-    assert "不胶虑" in tr(LANG_ZH, "app_title", ver="V0.3.4")
-    assert "Analog Film" in tr(LANG_EN, "app_title", ver="V0.3.4")
+    assert "不胶虑" in tr(LANG_ZH, "app_title", ver="V0.3.5")
+    assert "Analog Film" in tr(LANG_EN, "app_title", ver="V0.3.5")
 
     # 6. 空帧跳过显式帧号映射（frame #2 为空帧时，frame #3 绝不前移、被跳过文件不补回末尾）
     from contact_sheet_matcher import load_album_frame_map, save_album_frame_order

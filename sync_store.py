@@ -30,10 +30,16 @@ SYNC_FORMAT_VERSION = 4
 # 源码运行时数据放脚本目录；PyInstaller 打包后 __file__ 在临时解包目录，
 # 必须把数据库放在 exe 同目录，否则退出后数据丢失。
 BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 DB_PATH = BASE_DIR / "rollease_desktop.db"
+_BUNDLED_ICON_DIR = RESOURCE_DIR / "assets" / "icons"
 _LOCAL_ICON_DIR = BASE_DIR / "assets" / "icons"
 _SIBLING_ICON_DIR = BASE_DIR.parent / "FilmStock" / "app" / "src" / "main" / "res" / "drawable-nodpi"
-FILM_ICON_DIR = _LOCAL_ICON_DIR if _LOCAL_ICON_DIR.exists() else _SIBLING_ICON_DIR
+FILM_ICON_DIR = (
+    _BUNDLED_ICON_DIR
+    if _BUNDLED_ICON_DIR.exists()
+    else (_LOCAL_ICON_DIR if _LOCAL_ICON_DIR.exists() else _SIBLING_ICON_DIR)
+)
 
 PHOTO_EXTS = {
     ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff",
@@ -463,7 +469,7 @@ class DesktopStore:
                         albumRelPath=excluded.albumRelPath,
                         updatedAtMillis=excluded.updatedAtMillis
                     """,
-                    (sid, folder.name, oldest_ms, oldest_ms, "待匹配相机", oldest_ms, oldest_ms, len(photos), len(photos), ts, abs_str, local_rid),
+                    (sid, folder.name, oldest_ms, oldest_ms, "", oldest_ms, oldest_ms, len(photos), len(photos), ts, abs_str, local_rid),
                 )
             imported_rolls += 1
             total_photos += len(photos)
@@ -488,7 +494,7 @@ class DesktopStore:
             """,
             (
                 film_name.strip() or "未命名胶卷",
-                camera.strip() or "待匹配相机",
+                camera.strip(),
                 (lab_name or "").strip() or None,
                 (shoot_note or "").strip() or None,
                 ts,

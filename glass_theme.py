@@ -10,13 +10,20 @@ RollEase Desktop — 纯正 经典圆润银白拟物控件引擎（V0.1.0）。
 from __future__ import annotations
 
 import ctypes
+import math
+import os
+import struct
 import sys
+import tempfile
 import tkinter as tk
 import tkinter.font as tkfont
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from PIL import Image, ImageDraw, ImageTk
+
+from i18n import tx as _i18n_tx
 
 
 @dataclass(frozen=True)
@@ -154,6 +161,196 @@ def _render_rounded_pill(
     return tk_im
 
 
+_EYEDROPPER_ICON_CACHE: dict[tuple[int, bool], ImageTk.PhotoImage] = {}
+_EYEDROPPER_CURSOR_CACHE: dict[str, str] = {}
+
+
+def _draw_ps_eyedropper_rgba(
+    size_px: int,
+    ink_rgba: tuple[int, int, int, int],
+    tube_fill_rgba: tuple[int, int, int, int],
+    halo_rgba: tuple[int, int, int, int] | None = None,
+) -> Image.Image:
+    """4× 超采样绘制 Photoshop 45° 倾斜经典吸管（左下玻璃吸嘴尖端 → 右上圆头橡胶捏球）。"""
+    s = 4
+    sz = max(12, int(size_px))
+    W = sz * s
+    im = Image.new("RGBA", (W, W), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+
+    # 吸嘴尖端在左下 (0.09, 0.91)，沿 45° 向右上延伸
+    ox, oy = W * 0.085, W * 0.915
+    inv_sqrt2 = 1.0 / math.sqrt(2.0)
+    ux, uy = inv_sqrt2, -inv_sqrt2
+    nx, ny = inv_sqrt2, inv_sqrt2
+
+    def _pt(along: float, perp: float) -> tuple[float, float]:
+        return (ox + (along * ux + perp * nx) * W, oy + (along * uy + perp * ny) * W)
+
+    # 关键几何轮廓：玻璃吸嘴 + 管身、横护翼挡圈、右上圆头胶球
+    tube_poly = [
+        _pt(0.00, -0.022),
+        _pt(0.14, -0.072),
+        _pt(0.58, -0.072),
+        _pt(0.58, 0.072),
+        _pt(0.14, 0.072),
+        _pt(0.00, 0.022),
+    ]
+    collar_poly = [
+        _pt(0.555, -0.172),
+        _pt(0.675, -0.172),
+        _pt(0.675, 0.172),
+        _pt(0.555, 0.172),
+    ]
+    bulb_poly = [
+        _pt(0.655, -0.105),
+        _pt(0.865, -0.105),
+        _pt(0.865, 0.105),
+        _pt(0.655, 0.105),
+    ]
+    bulb_cx, bulb_cy = _pt(0.865, 0.0)
+    bulb_r = 0.105 * W
+    bulb_bbox = [bulb_cx - bulb_r, bulb_cy - bulb_r, bulb_cx + bulb_r, bulb_cy + bulb_r]
+
+    # 光标模式下先铺一圈纯白外描边，保证在纯黑底片边框和纯白灯箱上都清晰锐利
+    if halo_rgba is not None:
+        hw = max(3, int(round(0.075 * W)))
+        d.polygon(tube_poly, fill=halo_rgba, outline=halo_rgba)
+        d.line(tube_poly + [tube_poly[0]], fill=halo_rgba, width=hw, joint="curve")
+        d.polygon(collar_poly, fill=halo_rgba, outline=halo_rgba)
+        d.line(collar_poly + [collar_poly[0]], fill=halo_rgba, width=hw, joint="curve")
+        d.polygon(bulb_poly, fill=halo_rgba, outline=halo_rgba)
+        d.line(bulb_poly + [bulb_poly[0]], fill=halo_rgba, width=hw, joint="curve")
+        hr = bulb_r + hw * 0.52
+        d.ellipse([bulb_cx - hr, bulb_cy - hr, bulb_cx + hr, bulb_cy + hr], fill=halo_rgba)
+
+    # 填充玻璃管与左侧细高光
+    d.polygon(tube_poly, fill=tube_fill_rgba)
+    d.line([_pt(0.16, -0.028), _pt(0.53, -0.028)], fill=(255, 255, 255, 210), width=max(2, int(round(0.026 * W))))
+    # 玻璃管描边 + 实心挡圈 + 实心捏球
+    stroke_w = max(2, int(round(0.056 * W)))
+    d.line(tube_poly + [tube_poly[0]], fill=ink_rgba, width=stroke_w, joint="curve")
+    d.polygon(collar_poly, fill=ink_rgba)
+    d.line(collar_poly + [collar_poly[0]], fill=ink_rgba, width=max(2, int(round(0.036 * W))), joint="curve")
+    d.polygon(bulb_poly, fill=ink_rgba)
+    d.ellipse(bulb_bbox, fill=ink_rgba)
+
+    # 尖端留出 1 个极细采样针口（更像 PS 吸管尖）
+    tip_r = max(1.0, 0.014 * W)
+    tx, ty = _pt(0.0, 0.0)
+    d.ellipse([tx - tip_r, ty - tip_r, tx + tip_r, ty + tip_r], fill=ink_rgba)
+
+    return im.resize((sz, sz), Image.Resampling.LANCZOS)
+
+
+def make_eyedropper_icon(size_px: int = 14, active: bool = False) -> ImageTk.PhotoImage:
+    """生成用于「吸取片基 / 白平衡」按钮的 Photoshop 风格 45° 吸管图标（带缓存）。"""
+    key = (max(12, int(size_px)), bool(active))
+    cached = _EYEDROPPER_ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if active:
+        ink = (255, 255, 255, 255)
+        fill = (120, 175, 228, 170)
+    else:
+        ink = (30, 41, 59, 255)
+        fill = (214, 232, 250, 200)
+    tk_im = ImageTk.PhotoImage(_draw_ps_eyedropper_rgba(key[0], ink, fill, halo_rgba=None))
+    _EYEDROPPER_ICON_CACHE[key] = tk_im
+    return tk_im
+
+
+def _to_ascii_path_str(p: Path) -> str | None:
+    """确保传给 Windows Tcl/Tk `@cursor.cur` 的路径为纯 ASCII（规避 LoadCursorFromFileA 中文路径报错）。"""
+    s = str(p)
+    if s.isascii():
+        return s
+    if sys.platform == "win32":
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = ctypes.windll.kernel32.GetShortPathNameW(s, buf, len(buf))
+            if n > 0:
+                short_s = buf.value
+                if short_s.isascii():
+                    return short_s
+        except Exception:
+            pass
+    return None
+
+
+def get_eyedropper_cursor_spec() -> str:
+    """生成并缓存 32×32 原生 Win32 RGBA 吸管光标 (.cur)，热点精确对准左下吸嘴尖端 (2, 29)。"""
+    cached = _EYEDROPPER_CURSOR_CACHE.get("default")
+    if cached is not None:
+        if cached == "crosshair":
+            return cached
+        cur_file = Path(cached[1:]) if cached.startswith("@") else None
+        if cur_file is not None and cur_file.exists():
+            return cached
+
+    if sys.platform != "win32":
+        _EYEDROPPER_CURSOR_CACHE["default"] = "crosshair"
+        return "crosshair"
+
+    try:
+        sz = 32
+        hot_x, hot_y = 2, 29
+        im = _draw_ps_eyedropper_rgba(
+            sz,
+            ink_rgba=(15, 23, 42, 255),
+            tube_fill_rgba=(236, 246, 255, 235),
+            halo_rgba=(255, 255, 255, 248),
+        )
+        px = im.load()
+        xor_bytes = bytearray()
+        and_bytes = bytearray()
+        for y in range(sz - 1, -1, -1):  # Win32 DIB 自底向上
+            row_bits = 0
+            for x in range(sz):
+                r, g, b, a = px[x, y]
+                xor_bytes += bytes((b, g, r, a))
+                row_bits = (row_bits << 1) | (0 if a > 8 else 1)
+            and_bytes += struct.pack(">I", row_bits)
+        dib_data = (
+            struct.pack("<IIIHHIIIIII", 40, sz, sz * 2, 1, 32, 0, len(xor_bytes) + len(and_bytes), 0, 0, 0, 0)
+            + bytes(xor_bytes)
+            + bytes(and_bytes)
+        )
+        cur_bytes = (
+            struct.pack("<HHH", 0, 2, 1)
+            + struct.pack("<BBBBHHII", sz, sz, 0, 0, hot_x, hot_y, len(dib_data), 22)
+            + dib_data
+        )
+
+        # 优先写入纯 ASCII 临时目录，彻底避开 Tcl/Tk LoadCursorFromFileA 的中文路径 BUG
+        candidates: list[Path] = []
+        tmp_dir = Path(tempfile.gettempdir())
+        if str(tmp_dir).isascii():
+            candidates.append(tmp_dir)
+        pub_dir = Path(os.environ.get("PUBLIC", "C:/Users/Public"))
+        if str(pub_dir).isascii():
+            candidates.append(pub_dir / "RollEaseTemp")
+        candidates.append(tmp_dir)
+
+        for d_cand in candidates:
+            try:
+                d_cand.mkdir(parents=True, exist_ok=True)
+                target = d_cand / "rollease_ps_eyedropper_v2.cur"
+                target.write_bytes(cur_bytes)
+                ascii_p = _to_ascii_path_str(target)
+                if ascii_p:
+                    spec = "@" + ascii_p.replace("\\", "/")
+                    _EYEDROPPER_CURSOR_CACHE["default"] = spec
+                    return spec
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    _EYEDROPPER_CURSOR_CACHE["default"] = "crosshair"
+    return "crosshair"
+
+
 class ClassicPillButton(tk.Canvas):
     """经典 标志性圆润银白渐变小方/胶囊按钮（支持 15px 图标 + 文字，悬停淡蓝高光）。"""
 
@@ -172,28 +369,32 @@ class ClassicPillButton(tk.Canvas):
         parent_bg: str | None = None,
     ):
         bg = parent_bg or parent.cget("bg")
+        text = _i18n_tx(text) if text else ""
         f_family = font[0] if len(font) > 0 else "Microsoft YaHei UI"
         f_size = font[1] if len(font) > 1 else 9
         f_weight = font[2] if len(font) > 2 else "normal"
         f_obj = tkfont.Font(family=f_family, size=f_size, weight=f_weight)
+        linespace = f_obj.metrics("linespace")
         txt_w = f_obj.measure(text) if text else 0
-        gap_px = 6 if (icon and text) else 0
+        gap_px = max(5, int(linespace * 0.35)) if (icon and text) else 0
         ic_w = icon.width() if icon else 0
-        pad_x = 24
+        pad_x = max(16, int(linespace * 0.90))
         calc_w = width if width is not None else max(38, txt_w + ic_w + gap_px + pad_x)
-        calc_h = max(height, (icon.height() if icon else 0) + 12, f_obj.metrics("linespace") + 10)
+        calc_h = max(height, (icon.height() if icon else 0) + 12, linespace + 12)
 
         super().__init__(parent, width=calc_w, height=calc_h, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         self._cmd = command
         self._icon_ref = icon
 
         if variant == "green":
-            n_top, n_bot, n_bd = (118, 206, 86), (48, 154, 34), (40, 124, 30)
-            h_top, h_bot, h_bd = (138, 222, 104), (60, 172, 44), (34, 114, 26)
+            # 克制沉稳的经典松石绿（仅用于底栏主操作，不刺眼）
+            n_top, n_bot, n_bd = (92, 168, 108), (58, 134, 78), (44, 106, 62)
+            h_top, h_bot, h_bd = (106, 182, 122), (68, 148, 88), (38, 96, 54)
             fg = "#FFFFFF"
         elif variant == "blue" or active:
-            n_top, n_bot, n_bd = (162, 188, 210), (192, 212, 228), (118, 146, 172)
-            h_top, h_bot, h_bd = (176, 200, 220), (202, 220, 236), (104, 136, 166)
+            # 经典沉稳钢蓝（作为全软件统一主按钮色，取代泛滥的高饱和亮绿）
+            n_top, n_bot, n_bd = (86, 140, 192), (52, 106, 160), (40, 84, 130)
+            h_top, h_bot, h_bd = (100, 154, 206), (62, 118, 174), (34, 76, 122)
             fg = "#FFFFFF"
         else:
             n_top, n_bot, n_bd = (255, 255, 255), (213, 216, 223), (180, 185, 194)
@@ -339,7 +540,12 @@ class ClassicSegmentedBar(tk.Canvas):
         self._hover_idx: int = -1
         self._icon_refs = [ic for _, _, ic, _, _ in items if ic is not None]
 
-        # 计算每一段的精确 DPI 宽度
+        # 计算每一段的精确 DPI 宽度（与 ClassicPillButton 使用统一等比内边距与行高）
+        items = [(k, _i18n_tx(label) if label else "", ic, act, cb) for k, label, ic, act, cb in items]
+        self._items = items
+        linespace = f_obj.metrics("linespace")
+        seg_gap = max(4, int(linespace * 0.30))
+        seg_pad = max(16, int(linespace * 0.88))
         self._segs: list[tuple[int, int]] = []
         cur_x = 0
         max_ic_h = 0
@@ -348,13 +554,13 @@ class ClassicSegmentedBar(tk.Canvas):
             iw = ic.width() if ic else 0
             if ic:
                 max_ic_h = max(max_ic_h, ic.height())
-            gap = 5 if (ic and label) else 0
-            sw = max(34, tw + iw + gap + 20)
+            gap = seg_gap if (ic and label) else 0
+            sw = max(34, tw + iw + gap + seg_pad)
             self._segs.append((cur_x, cur_x + sw))
             cur_x += sw
 
         self._w_px = max(40, cur_x)
-        self._h_px = max(height, max_ic_h + 12, f_obj.metrics("linespace") + 10)
+        self._h_px = max(height, max_ic_h + 12, linespace + 12)
         super().__init__(parent, width=self._w_px, height=self._h_px, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
         self._bg_cache: dict[int, ImageTk.PhotoImage] = {}
         self._bg_id: int | None = None
@@ -385,6 +591,21 @@ class ClassicSegmentedBar(tk.Canvas):
             cb = self._items[idx][4]
             if cb:
                 cb()
+
+    def set_active_key(self, key: str):
+        """原地切换激活分段（零销毁、零闪烁）。"""
+        changed = False
+        new_items = []
+        for k, label, ic, act, cb in self._items:
+            want = (k == key)
+            if want != act:
+                changed = True
+            new_items.append((k, label, ic, want, cb))
+        if not changed:
+            return
+        self._items = new_items
+        self._bg_cache.clear()
+        self._init_draw()
 
     def _get_bg_for_hover(self, hover_idx: int) -> ImageTk.PhotoImage:
         cached = self._bg_cache.get(hover_idx)
@@ -884,6 +1105,7 @@ class ClassicCheckToggle(tk.Canvas):
         fg: str = "#2C323B",
         parent_bg: str = "#FFFFFF",
     ):
+        text = _i18n_tx(text) if text else ""
         f_obj = tkfont.Font(family=font[0], size=font[1], weight=font[2] if len(font) > 2 else "normal")
         tw = f_obj.measure(text)
         th = max(20, f_obj.metrics("linespace") + 4)
@@ -899,6 +1121,10 @@ class ClassicCheckToggle(tk.Canvas):
         self.bind("<Button-1>", self._toggle)
         self.bind("<Enter>", lambda _e: self._set_hover(True))
         self.bind("<Leave>", lambda _e: self._set_hover(False))
+        try:
+            self._var.trace_add("write", lambda *_: self._redraw() if self.winfo_exists() else None)
+        except Exception:
+            pass
 
     def _set_hover(self, st: bool):
         if self._hover != st:
@@ -1401,9 +1627,29 @@ class ZoomPanCanvas(tk.Canvas):
         self._last_cfg_size: tuple[int, int] = (0, 0)
         self._last_zoom_txt: str = ""
         self._last_wheel_ts: float = 0.0
+        self._cursor_override: str | None = None
+
+    def set_cursor_override(self, cursor_spec: str | None):
+        """锁定或解除工具光标（如吸管/重框），避免画面重绘或缩放时被覆盖回小手/四向箭头。"""
+        self._cursor_override = cursor_spec
+        if cursor_spec:
+            try:
+                self.configure(cursor=cursor_spec)
+            except tk.TclError:
+                self._cursor_override = "crosshair"
+                self.configure(cursor="crosshair")
+        else:
+            if self._pil is not None:
+                sc = self.current_scale()
+                vw, vh = max(1, self.winfo_width()), max(1, self.winfo_height())
+                pannable = (self._pil.width * sc > vw + 2) or (self._pil.height * sc > vh + 2)
+                self.configure(cursor="fleur" if pannable else "hand2")
+            else:
+                self.configure(cursor="hand2")
 
         self.bind("<Configure>", self._on_configure)
         self.bind("<MouseWheel>", self._on_wheel)
+        self.bind("<Control-MouseWheel>", self._on_wheel)
         self.bind("<ButtonPress-1>", self._on_press)
         self.bind("<B1-Motion>", self._on_drag)
         self.bind("<ButtonRelease-1>", self._on_release)
@@ -1418,7 +1664,8 @@ class ZoomPanCanvas(tk.Canvas):
             return 1.0
         vw = max(64, self.winfo_width() - 16)
         vh = max(64, self.winfo_height() - 16)
-        return min(vw / max(1, self._pil.width), vh / max(1, self._pil.height), 1.0)
+        # 允许在 2K/4K 高分屏下等比撑满画布（不再被 1.0 锁死成中间一块小图）
+        return min(vw / max(1, self._pil.width), vh / max(1, self._pil.height), 3.0)
 
     def current_scale(self) -> float:
         return self._fit_scale() if self._fit_mode else self._scale
@@ -1579,9 +1826,13 @@ class ZoomPanCanvas(tk.Canvas):
             self.coords(self._img_id, px, py)
 
         pannable = (iw * sc > vw + 2) or (ih * sc > vh + 2)
-        want_cur = "fleur" if pannable else "hand2"
+        want_cur = self._cursor_override or ("fleur" if pannable else "hand2")
         if str(self.cget("cursor")) != want_cur:
-            self.configure(cursor=want_cur)
+            try:
+                self.configure(cursor=want_cur)
+            except tk.TclError:
+                self._cursor_override = "crosshair"
+                self.configure(cursor="crosshair")
         self._notify_zoom()
 
     def _on_configure(self, e):
@@ -1601,8 +1852,8 @@ class ZoomPanCanvas(tk.Canvas):
     def _on_wheel(self, event):
         if self._pil is None:
             return
-        # Windows Tk: Ctrl=0x0004, Alt=0x20000 或 0x0008
-        has_mod = bool(event.state & (0x0004 | 0x0008 | 0x20000))
+        # Windows Tk: Ctrl=0x0004, Alt=0x20000（注意：0x0008 在 Windows 是 NumLock，绝对不能算修饰键！）
+        has_mod = bool(event.state & (0x0004 | 0x20000))
         if has_mod or self._bare_wheel_zoom:
             steps = event.delta / 120.0
             factor = 1.18 ** steps
@@ -1617,12 +1868,12 @@ class ZoomPanCanvas(tk.Canvas):
             return "break"
 
     def _on_press(self, event):
-        if self._pil is None:
+        if self._pil is None or self._cursor_override is not None:
             return
         self._drag_last = (event.x, event.y)
 
     def _on_drag(self, event):
-        if self._pil is None or self._drag_last is None:
+        if self._pil is None or self._drag_last is None or self._cursor_override is not None:
             return
         sc = self.current_scale()
         vw, vh = self.winfo_width(), self.winfo_height()

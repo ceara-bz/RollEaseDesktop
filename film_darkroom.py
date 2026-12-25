@@ -382,10 +382,10 @@ def _block_median_pool(arr: np.ndarray, target_cells: int = 56) -> np.ndarray:
     return np.median(trimmed, axis=(1, 3)).reshape(-1, 3).astype(np.float32)
 
 
-def _apply_chroma_gated_cast_removal(norm: np.ndarray, norm_roi_cells: np.ndarray, strength: float = 0.72) -> np.ndarray:
+def _apply_chroma_gated_cast_removal(norm: np.ndarray, norm_roi_cells: np.ndarray, strength: float = 0.88) -> np.ndarray:
     """
     低彩度三段中性轴自动去色偏（借鉴富士 Frontier / NegPy Cast Removal 原理）：
-      - 仅在近中性灰块（低通道离散度 s）中按 1/(1 + (s/0.06)^2) 加权投票，
+      - 仅在近中性灰块（低通道离散度 s）中按 1/(1 + (s/0.055)^2) 加权投票，
         自动剔除黄车、红车、绿树、蓝天等高彩度主体，绝不破坏暖色调/彩色画面；
       - 分暗部 / 中间调 / 高光三段平滑插值校正 R/G/B 残余色偏；
       - 纯中性灰阶下每段偏移恒为 0，100% 保持灰阶不变性。
@@ -394,12 +394,12 @@ def _apply_chroma_gated_cast_removal(norm: np.ndarray, norm_roi_cells: np.ndarra
         return norm
     luma_c = 0.299 * norm_roi_cells[:, 0] + 0.587 * norm_roi_cells[:, 1] + 0.114 * norm_roi_cells[:, 2]
     spread_c = np.max(norm_roi_cells, axis=1) - np.min(norm_roi_cells, axis=1)
-    # 剔除高饱和彩色块（黄车/红车/树叶/蓝天）与死黑/过曝区
-    cand = (spread_c < 0.22) & (luma_c > 0.05) & (luma_c < 0.96)
-    if int(cand.sum()) < 12:
+    # 剔除高饱和彩色块（黄车/红车/树叶/蓝天）与死黑/过曝区；下界扩至 0.02 覆盖暗部残红
+    cand = (spread_c < 0.22) & (luma_c > 0.02) & (luma_c < 0.96)
+    if int(cand.sum()) < 10:
         return norm
 
-    bands = [(0.05, 0.36, 0.20), (0.36, 0.72, 0.54), (0.72, 0.96, 0.84)]
+    bands = [(0.02, 0.34, 0.18), (0.34, 0.70, 0.52), (0.70, 0.96, 0.83)]
     band_offsets: list[np.ndarray] = []
     band_centers: list[float] = []
     for lo_l, hi_l, center_l in bands:
@@ -410,13 +410,13 @@ def _apply_chroma_gated_cast_removal(norm: np.ndarray, norm_roi_cells: np.ndarra
         sp = spread_c[m]
         w = 1.0 / (1.0 + (sp / 0.055) ** 2)
         w_sum = float(np.sum(w))
-        if w_sum < 1.5:
+        if w_sum < 1.2:
             continue
         mean_rgb = np.sum(pts * w[:, None], axis=0) / w_sum
         neutral_t = float(np.mean(mean_rgb))
         # 置信度随有效中性灰块权重平滑上升，缺灰面时自动减弱
-        conf = min(1.0, w_sum / 18.0) * strength
-        off = np.clip((neutral_t - mean_rgb) * conf, -0.11, 0.11).astype(np.float32)
+        conf = min(1.0, w_sum / 12.0) * strength
+        off = np.clip((neutral_t - mean_rgb) * conf, -0.13, 0.13).astype(np.float32)
         band_offsets.append(off)
         band_centers.append(center_l)
 
@@ -544,13 +544,13 @@ def _invert_color_negative(
     norm = np.clip(norm, -0.15, 1.25).astype(np.float32)
     norm_cells = np.clip(norm_cells, 0.0, 1.0).astype(np.float32)
 
-    # 低彩度三段中性轴自动去色偏（自动剔除黄车/红车/树叶/蓝天，只用灰面消除绿雾与冷暖偏色）
+    # 低彩度三段中性轴自动去色偏（自动剔除黄车/红车/树叶/蓝天，只用灰面消除品红/绿雾与冷暖偏色）
     if params.neutral_rgb is None and not params.auto_levels:
-        norm = _apply_chroma_gated_cast_removal(norm, norm_cells, strength=0.72)
+        norm = _apply_chroma_gated_cast_removal(norm, norm_cells, strength=0.88)
 
     # 阶段 5A：彩度自适应阻尼分离 (Separation Damping，油润不刺眼，中性灰严格不变)
     if params.neutral_rgb is None:
-        k_sep = 1.15 if is_raw_space else 1.06
+        k_sep = 1.12 if is_raw_space else 1.06
         e_bar = np.mean(norm, axis=-1, keepdims=True)
         diff = norm - e_bar
         rms_c = np.sqrt(np.mean(diff * diff, axis=-1, keepdims=True) + 1e-8)
@@ -590,10 +590,8 @@ def _invert_color_negative(
     over_hi = np.maximum(0.0, n_pos - 0.75)
     out_srgb = np.clip(n_pos - over_hi * over_hi, 0.0, 1.0).astype(np.float32)
 
-    # 2026-12-24 默认观感对齐 PS：sRGB 输出 mild gamma 1.13，把去裁切后偏亮的中间调整体降约 8%
-    # （DSC_0562 mean 141.5→130.1，PS 131.3；p50 158→…；高光 1.0 仍保持 1.0）。
-    # 低于 1.0 的白点/高光不损失（1^1.13=1）；不影响黑位（0→0）。
-    out_srgb = np.power(np.clip(out_srgb, 0.0, 1.0), 1.13).astype(np.float32)
+    # 2026-12-24 默认观感对齐 PS：sRGB 输出 mild gamma 1.07，保持中灰通透且高光/黑位无损。
+    out_srgb = np.power(np.clip(out_srgb, 0.0, 1.0), 1.07).astype(np.float32)
 
     # 保留白齿孔模式：在框选画面外检测直透灯箱背光的齿孔区域，渲染为清晰洁白齿孔（不与黑片基融为一体）
     if params.keep_sprockets:
@@ -795,6 +793,89 @@ def auto_estimate_channel_exposure(pil_im: Image.Image, params: DarkroomParams) 
     return (round(float(delta[0]), 3), round(float(delta[1]), 3), round(float(delta[2]), 3))
 
 
+def detect_scan_film_mode(pil_im: Image.Image) -> str:
+    """
+    自动识别翻拍/导入照片的类型：
+      - "color_neg"：彩色负片（存在明显 C-41 橙琥珀色片基与整体橙罩，排除大面积纯红/橙色正片）
+      - "bw_neg"：黑白负片（极低彩度 + 透光高亮有纹理片边/负片密度分布）
+      - "positive"：正片 / 已冲洗成片（默认不反色，避免把正常照片吓人反相）
+    """
+    sm = pil_im.convert("RGB")
+    if max(sm.size) > 160:
+        sm = sm.copy()
+        sm.thumbnail((160, 160), Image.Resampling.BILINEAR)
+    arr = np.asarray(sm, dtype=np.float32) / 255.0
+    h, w = arr.shape[:2]
+    if h < 8 or w < 8:
+        return "positive"
+
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    bh = max(2, int(h * 0.12))
+    bw = max(2, int(w * 0.12))
+    border_mask = np.zeros((h, w), dtype=bool)
+    border_mask[:bh, :] = True
+    border_mask[-bh:, :] = True
+    border_mask[:, :bw] = True
+    border_mask[:, -bw:] = True
+    center_mask = ~border_mask
+
+    c_r, c_g, c_b = r[center_mask], g[center_mask], b[center_mask]
+    c_mr, c_mg, c_mb = float(c_r.mean()), float(c_g.mean()), float(c_b.mean())
+    c_b_med = float(np.median(c_b))
+
+    # 1. 彩色负片特征：C-41 橙琥珀色片基覆盖整张乳剂，画面中几乎不可能出现大量蓝/绿高于红的冷色像素（b_or_g < 10%）
+    cool_ratio = float(((b > r * 1.05) | (g > r * 1.05)).mean())
+    amber_mask = (r > g * 1.20) & (g > r * 0.28) & (r > b * 1.60) & (r > 0.12) & (b < 0.55)
+    amber_ratio = float(amber_mask.mean())
+    border_amber_ratio = float(amber_mask[border_mask].mean())
+
+    if cool_ratio < 0.10 and c_b_med < 0.45 and (
+        amber_ratio >= 0.38
+        or (c_mr > c_mg * 1.20 and c_mr > c_mb * 1.60 and c_mb < 0.48)
+        or (border_amber_ratio >= 0.24 and c_mr > c_mb * 1.40)
+    ):
+        return "color_neg"
+
+    # 2. 黑白负片特征：极低彩度 + 透光高亮且含片边/齿孔纹理（排除纯白数码留白框）
+    chroma = (np.abs(r - g) + np.abs(g - b) + np.abs(r - b)) / 3.0
+    if float(chroma.mean()) < 0.035:
+        center_l = luma[center_mask]
+        border_l = luma[border_mask]
+        b_med = float(np.median(border_l))
+        c_med = float(np.median(center_l))
+        b_std = float(np.std(border_l))
+        b_p85 = float(np.percentile(border_l, 85.0))
+        if b_std > 0.025 and b_p85 > 0.72 and b_med > c_med + 0.14:
+            return "bw_neg"
+
+    return "positive"
+
+
+def detect_scan_film_mode_from_path(path: Path) -> str:
+    """毫秒级自动检测磁盘照片的底片类型（RAW 优先读取内嵌预览，零卡顿）。"""
+    try:
+        if path.suffix.lower() in RAW_EXTS:
+            try:
+                import io
+                import rawpy
+                with rawpy.imread(str(path)) as rp:
+                    th = rp.extract_thumb()
+                    if th.format == rawpy.ThumbFormat.JPEG:
+                        im = ImageOps.exif_transpose(Image.open(io.BytesIO(th.data))).convert("RGB")
+                        return detect_scan_film_mode(im)
+            except Exception:
+                pass
+            im = load_scan_image(path, max_side=240, raw_negative_space=False)
+            return detect_scan_film_mode(im)
+        with Image.open(path) as raw:
+            im = ImageOps.exif_transpose(raw).convert("RGB")
+        return detect_scan_film_mode(im)
+    except Exception:
+        return "positive"
+
+
 def load_custom_presets(path: Path) -> dict[str, dict]:
     if not path.exists():
         return {}
@@ -884,15 +965,17 @@ def batch_develop_photos(
     quality: int = 90,
     on_progress: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    params_resolver: Callable[[Path], DarkroomParams] | None = None,
 ) -> list[Path]:
-    """将一整卷底片按当前参数非破坏性批量冲洗输出到 out_dir（绝不覆盖原文件，支持进度回调与中途取消）。"""
+    """将底片非破坏性批量冲洗输出到 out_dir（绝不覆盖原文件；支持逐张独立参数 params_resolver、进度回调与中途取消）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     outputs: list[Path] = []
     total = len(photo_paths)
-    use_raw_neg = params.film_mode != "positive"
     for idx, src in enumerate(photo_paths, start=1):
         if cancel_check and cancel_check():
             break
+        p_use = params_resolver(src) if params_resolver is not None else params
+        use_raw_neg = p_use.film_mode != "positive"
         if on_progress:
             on_progress(idx - 1, total, f"正在解码第 {idx}/{total} 张：{src.name} ...")
         im = load_scan_image(src, max_side=None, raw_negative_space=use_raw_neg)
@@ -900,7 +983,7 @@ def batch_develop_photos(
             break
         if on_progress:
             on_progress(idx - 1, total, f"正在去色罩冲洗第 {idx}/{total} 张：{src.name} ...")
-        developed = develop_image(im, params)
+        developed = develop_image(im, p_use)
         dst = out_dir / f"{src.stem}_dev.jpg"
         if on_progress:
             on_progress(idx - 1, total, f"正在保存高清正片：{dst.name} ...")

@@ -19,8 +19,8 @@
 
 ## 下载
 
-- **最新版 v0.3.4**：[GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
-  - 直接下载：[RollEaseDesktop_v0.3.4_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.4/RollEaseDesktop_v0.3.4_win64.exe)
+- **最新版 v0.3.5**：[GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
+  - 直接下载：[RollEaseDesktop_v0.3.5_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.5/RollEaseDesktop_v0.3.5_win64.exe)
 - 单文件 exe，免安装，双击运行；数据库会生成在 exe 同目录的 `rollease_desktop.db`。
 - 版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 

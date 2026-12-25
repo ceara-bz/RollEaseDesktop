@@ -10,6 +10,16 @@ RollEase Desktop（不胶虑桌面端 · 经典银白胶片相册）
 """
 from __future__ import annotations
 
+import ctypes
+import sys
+
+if sys.platform == "win32":
+    try:
+        # 必须在 import tkinter / clr 之前将主线程设为 STA，确保 Edge WebView2 与 Tkinter 同线程零死锁运行
+        ctypes.windll.ole32.OleInitialize(0)
+    except Exception:
+        pass
+
 import datetime
 import hashlib
 import json
@@ -44,8 +54,10 @@ from glass_theme import (
     ZoomPanCanvas,
     apply_windows_glass,
     enable_windows_dpi_awareness,
+    get_eyedropper_cursor_spec,
     make_classic_card,
     make_classic_sunken_pane,
+    make_eyedropper_icon,
     render_classic_search_lens,
     render_classic_slim_blue_bar,
     render_classic_zoom_icon,
@@ -61,8 +73,10 @@ from contact_sheet_matcher import (
     save_album_frame_order,
     slice_contact_sheet,
 )
-from export_sheets import export_contact_sheet_poster, export_exif_border_card
-from i18n import LANG_EN, LANG_ZH, detect_default_language, tr
+from export_sheets import export_contact_sheet_poster, export_exif_border_card, render_contact_sheet_image
+from offline_map import OfflineVectorMapCanvas
+from webview_map import WebViewMapWidget, is_webview2_available
+from i18n import LANG_EN, LANG_ZH, detect_default_language, install_tk_i18n_hooks, set_active_lang, tr, tx
 from film_darkroom import (
     DARKROOM_PRESETS,
     DarkroomParams,
@@ -71,6 +85,7 @@ from film_darkroom import (
     batch_develop_photos,
     compute_rgb_histogram,
     detect_inner_frame_box,
+    detect_scan_film_mode_from_path,
     develop_image,
     load_custom_presets,
     load_scan_image,
@@ -84,6 +99,7 @@ from sync_store import (
     DB_PATH,
     DesktopStore,
     FILM_ICON_DIR,
+    RESOURCE_DIR,
     classify_roll_bucket,
     export_roll_gpx,
     extract_frame_shooting_specs,
@@ -99,7 +115,11 @@ from sync_store import (
     write_roll_exif,
 )
 
-CLASSIC_ICON_DIR = Path(__file__).resolve().parent / "assets" / "classic"
+CLASSIC_ICON_DIR = (
+    (RESOURCE_DIR / "assets" / "classic")
+    if (RESOURCE_DIR / "assets" / "classic").exists()
+    else (Path(__file__).resolve().parent / "assets" / "classic")
+)
 # 2026-12-24：相册分栏/全屏看图的预览边长。旧的历史行为是 _get_base_preview_pil 统一缩到 640，
 # 看大图偏糊；这里单独给看图档位 1920，缩略图仍用 640 基图。暗房滑条 fast proxy(480) 与此无关。
 VIEWER_PREVIEW_MAX_SIDE = 1920
@@ -137,28 +157,192 @@ def render_classic_blue_bar(width: int, height: int = 24) -> ImageTk.PhotoImage:
 
 
 class AssetCache:
-    """加载 经典 光泽拟物桌面图标 + Android 矢量胶卷图标 + 相机 LOGO。"""
+    """加载经典光泽拟物桌面图标 + 173 款自制矢量胶卷封面 + 36 款相机品牌 LOGO。"""
+
+    _CAM_BRAND_RULES: list[tuple[str, tuple[str, ...]]] = [
+        ("hasselblad", ("hasselblad", "哈苏", "500c", "500cm", "503cw", "907x", "xpan")),
+        ("voigtlander", ("voigtländer", "voigtlander", "福伦达", "bessa")),
+        ("lomography", ("lomography", "lomo", "lc-a", "diana")),
+        ("polaroid", ("polaroid", "宝丽来", "sx-70")),
+        ("fujifilm", ("fujifilm", "fuji", "富士", "gw690", "ga645", "gs645", "tx-1")),
+        ("olympus", ("olympus", "奥林巴斯", "om-1", "om1", "om-2", "om2", "om-4", "om4", "om-10", "mju", "xa2", "pen-f")),
+        ("minolta", ("minolta", "美能达", "x-700", "x700", "cle", "srt", "tc-1", "himatic")),
+        ("pentax", ("pentax", "宾得", "k1000", "lx", "67ii", "mx", "me super")),
+        ("mamiya", ("mamiya", "玛米亚", "rb67", "rz67", "mamiya 7", "645")),
+        ("bronica", ("bronica", "勃朗尼卡", "etrs", "sq-a", "gs-1")),
+        ("contax", ("contax", "康泰时", "g1", "g2", "t2", "t3", "aria")),
+        ("yashica", ("yashica", "雅西卡", "electro 35", "mat-124", "t4")),
+        ("konica", ("konica", "柯尼卡", "hexar", "big mini")),
+        ("rollei", ("rollei", "rolleiflex", "rolleicord", "禄来", "rollei 35")),
+        ("leica", ("leica", "徕卡", "m3", "m4", "m6", "m7", "mp", "minilux")),
+        ("nikon", ("nikon", "尼康", "fm2", "fe2", "fm3a", "f2", "f3", "f4", "f5", "f6", "f100", "fa", "fg")),
+        ("canon", ("canon", "佳能", "ae-1", "ae1", "a-1", "f-1", "eos", "ql17", "p ", "canonet")),
+        ("ricoh", ("ricoh", "理光", "gr1", "gr21")),
+        ("kyocera", ("kyocera", "京瓷")),
+        ("kodak", ("kodak", "柯达", "retina")),
+        ("plaubel", ("plaubel", "makina")),
+        ("cosina", ("cosina", "确善能")),
+        ("chinon", ("chinon", "启农")),
+        ("agfa", ("agfa", "爱克发")),
+        ("zeiss_ikon", ("zeiss", "蔡司", "ikon")),
+        ("seagull", ("seagull", "海鸥", "4a", "4b", "df-")),
+        ("phoenix", ("phoenix", "phenix", "凤凰")),
+        ("praktica", ("praktica", "百佳")),
+        ("zenit", ("zenit", "泽尼特")),
+        ("kiev", ("kiev", "基辅")),
+        ("holga", ("holga",)),
+        ("linhof", ("linhof", "林哈夫")),
+        ("chamonix", ("chamonix", "沙慕尼")),
+        ("sinar", ("sinar", "仙娜")),
+        ("exakta", ("exakta",)),
+        ("argus", ("argus",)),
+    ]
 
     def __init__(self):
         self._film_icons: dict[tuple[str, int], ImageTk.PhotoImage] = {}
         self._cam_logos: dict[tuple[str, int], ImageTk.PhotoImage] = {}
         self._classic_icons: dict[tuple[str, int], ImageTk.PhotoImage] = {}
-        self._name_to_key: dict[str, str] = self._parse_film_catalog()
+        self._catalog_meta: dict[str, dict] = {}
+        self._name_to_key: dict[str, str] = {}
+        self._norm_index: list[tuple[str, str, str, dict]] = []
+        self._parse_film_catalog()
+
+    @staticmethod
+    def _norm_token_str(s: str) -> str:
+        s_clean = re.sub(r"\([^)]*\)", " ", s.lower())
+        s_clean = re.sub(r"（[^）]*）", " ", s_clean)
+        return re.sub(r"[\s\-_/·]+", "", s_clean)
 
     def _parse_film_catalog(self) -> dict[str, str]:
-        mapping: dict[str, str] = {}
-        local_json = Path(__file__).resolve().parent / "assets" / "film_catalog.json"
-        if local_json.exists():
-            try:
-                return dict(json.loads(local_json.read_text(encoding="utf-8")))
-            except Exception:
-                pass
-        kt = Path(__file__).resolve().parent.parent / "FilmStock" / "app" / "src" / "main" / "java" / "com" / "filmstock" / "data" / "FilmCatalog.kt"
-        if kt.exists():
-            txt = kt.read_text(encoding="utf-8", errors="ignore")
-            for m in re.finditer(r'CatalogFilm\("([^"]+)",\s*"[^"]*",\s*"([^"]+)"', txt):
-                mapping[m.group(1)] = m.group(2)
-        return mapping
+        raw_map: dict[str, dict] = {}
+        for cand_json in (
+            RESOURCE_DIR / "assets" / "film_catalog.json",
+            Path(__file__).resolve().parent / "assets" / "film_catalog.json",
+        ):
+            if cand_json.exists():
+                try:
+                    loaded = json.loads(cand_json.read_text(encoding="utf-8"))
+                    for k, v in loaded.items():
+                        if isinstance(v, dict):
+                            raw_map[k] = dict(v)
+                        elif isinstance(v, str):
+                            raw_map[k] = {"icon": v}
+                    break
+                except Exception:
+                    pass
+        if not raw_map:
+            kt = Path(__file__).resolve().parent.parent / "FilmStock" / "app" / "src" / "main" / "java" / "com" / "filmstock" / "data" / "FilmCatalog.kt"
+            if kt.exists():
+                txt = kt.read_text(encoding="utf-8", errors="ignore")
+                pat = re.compile(r'CatalogFilm\(\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,\s*FilmColor\.\w+\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*\)')
+                for m in pat.finditer(txt):
+                    raw_map[m.group(1)] = {
+                        "format": m.group(2),
+                        "icon": m.group(3),
+                        "manufacturer": m.group(4),
+                        "category": m.group(5),
+                        "iso": m.group(6),
+                    }
+        self._catalog_meta = raw_map
+        self._name_to_key = {k: str(v.get("icon") or "") for k, v in raw_map.items() if v.get("icon")}
+        self._norm_index = [
+            (k, k.lower(), self._norm_token_str(k), v)
+            for k, v in raw_map.items()
+            if v.get("icon")
+        ]
+        return self._name_to_key
+
+    def resolve_film_meta(self, film_name: str | None) -> dict | None:
+        if not film_name:
+            return None
+        s = str(film_name).strip()
+        if not s:
+            return None
+        # 纯数字/符号名称（如本地文件夹 "123"、"2026"）绝不误匹配胶卷图标
+        if not re.search(r"[A-Za-z\u4e00-\u9fff]", s):
+            return None
+        s_lo = s.lower()
+        # 1. 精确不区分大小写
+        for k, k_lo, _kn, meta in self._norm_index:
+            if k_lo == s_lo:
+                return {"name": k, **meta}
+        # 2. 去括号/空格/连字符规范化匹配
+        s_norm = self._norm_token_str(s)
+        if not s_norm:
+            return None
+        for k, _k_lo, k_norm, meta in self._norm_index:
+            if k_norm == s_norm:
+                return {"name": k, **meta}
+        # 3. 词元包含匹配（输入 >= 3 字符，且全部词元均出现在候选胶卷名中，优先选名称最短最精准的）
+        if len(s_norm) >= 3:
+            tokens = [t for t in re.split(r"[\s\-_/()（）]+", s_lo) if t]
+            if tokens:
+                hits = []
+                for k, k_lo, k_norm, meta in self._norm_index:
+                    if all(t in k_lo for t in tokens) or (len(s_norm) >= 5 and s_norm in k_norm):
+                        hits.append((len(k), k, meta))
+                if hits:
+                    hits.sort(key=lambda x: x[0])
+                    _, best_k, best_m = hits[0]
+                    return {"name": best_k, **best_m}
+        return None
+
+    def resolve_film_icon_key(self, film_name: str | None) -> str | None:
+        meta = self.resolve_film_meta(film_name)
+        return str(meta["icon"]) if (meta and meta.get("icon")) else None
+
+    def get_film_icon(self, film_name: str | None, size: int = 32) -> ImageTk.PhotoImage | None:
+        icon_key = self.resolve_film_icon_key(film_name)
+        if not icon_key:
+            return None
+        ck = (icon_key.lower(), int(size))
+        if ck in self._film_icons:
+            return self._film_icons[ck]
+        p = FILM_ICON_DIR / f"film_{icon_key}.webp"
+        if not p.exists():
+            return None
+        try:
+            sz = max(12, int(size))
+            im = Image.open(p).convert("RGBA").resize((sz, sz), Image.Resampling.LANCZOS)
+            rad = max(3, sz // 6)
+            mask = Image.new("L", (sz, sz), 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, sz - 1, sz - 1], radius=rad, fill=255)
+            out = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+            out.paste(im, (0, 0), mask)
+            ImageDraw.Draw(out).rounded_rectangle([0, 0, sz - 1, sz - 1], radius=rad, outline=(0, 0, 0, 42), width=1)
+            tk_im = ImageTk.PhotoImage(out)
+            self._film_icons[ck] = tk_im
+            return tk_im
+        except Exception:
+            return None
+
+    def resolve_cam_logo_key(
+        self,
+        cam_name: str | None,
+        explicit_key: str | None = None,
+        cameras: list[dict] | None = None,
+    ) -> str | None:
+        if explicit_key and str(explicit_key).strip():
+            ek = str(explicit_key).strip().lower()
+            if (FILM_ICON_DIR / f"cam_{ek}.webp").exists():
+                return ek
+        cname = str(cam_name or "").strip()
+        if not cname or cname == "待匹配相机":
+            return None
+        c_lo = cname.lower()
+        if cameras:
+            for c in cameras:
+                if str(c.get("name") or "").strip().lower() == c_lo:
+                    lk = str(c.get("logoKey") or "").strip().lower()
+                    if lk and (FILM_ICON_DIR / f"cam_{lk}.webp").exists():
+                        return lk
+        padded = f" {c_lo} "
+        for lk, keywords in self._CAM_BRAND_RULES:
+            for kw in keywords:
+                if kw in padded:
+                    if (FILM_ICON_DIR / f"cam_{lk}.webp").exists():
+                        return lk
+        return None
 
     def get_classic_icon(self, name: str, size: int = 34) -> ImageTk.PhotoImage | None:
         ck = (name, size)
@@ -196,12 +380,25 @@ class RollEaseDesktopApp(tk.Tk):
         self.title(f"RollEase Desktop {APP_VERSION} · 不胶虑胶片相册")
         self.geometry("1360x860")
         self.minsize(1060, 680)
+        try:
+            _ico_png = (RESOURCE_DIR / "assets" / "app_icon.png")
+            if not _ico_png.exists():
+                _ico_png = Path(__file__).resolve().parent / "assets" / "app_icon.png"
+            if _ico_png.exists():
+                self._app_icon_tk = ImageTk.PhotoImage(
+                    Image.open(_ico_png).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+                )
+                self.iconphoto(True, self._app_icon_tk)
+        except Exception:
+            pass
 
         self.skin = CLASSIC_SKIN
         self.store = DesktopStore()
         self.assets = AssetCache()
         saved_lang = self.store.get_setting("ui_lang", "")
         self.ui_lang: str = saved_lang if saved_lang in (LANG_ZH, LANG_EN) else detect_default_language()
+        install_tk_i18n_hooks()
+        set_active_lang(self.ui_lang)
         self.title(tr(self.ui_lang, "app_title", ver=APP_VERSION))
         # 界面字号与尺寸模式（小 / 中 / 大）：首次在 4K/2.5K 屏自动选用「大」模式，可随时在视图菜单或顶栏切换
         saved_scale = self.store.get_setting("ui_scale", "")
@@ -254,6 +451,7 @@ class RollEaseDesktopApp(tk.Tk):
         self._preview_cache_lock = threading.Lock()
         self._lan_log_lbl: tk.Label | None = None
         self._active_wheel_canvas: tk.Canvas | None = None
+        self._wheel_canvases: set[tk.Canvas] = set()
         self._left_row_registry: list[tuple[str, str, tk.Frame, tk.Label, tk.Label | None, tk.Label | None]] = []
 
         self.lan_server = LanSyncServer(
@@ -281,6 +479,9 @@ class RollEaseDesktopApp(tk.Tk):
         self.bind("<Control-1>", lambda _e: self._shortcut_zoom_canvas("100"))
         self.bind("<Control-KP_1>", lambda _e: self._shortcut_zoom_canvas("100"))
         self.bind("<MouseWheel>", self._dispatch_mousewheel)
+        self._last_focus_sync_ts: float = 0.0
+        self._last_live_counts: dict[str, int] = {}
+        self.bind("<FocusIn>", self._on_window_focus_in)
         self._search_var.trace_add("write", lambda *_a: self._on_search_changed())
         self._apply_theme_root()
         self._build_menu()
@@ -336,7 +537,7 @@ class RollEaseDesktopApp(tk.Tk):
             command=lambda: (dlg.destroy(), self._switch_tab("sync")),
         ).pack(side="left")
         ClassicPillButton(
-            btn_row, text="进入相册（稍后同步）", variant="green", height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.surface,
+            btn_row, text="进入相册（稍后同步）", variant="blue", height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.surface,
             command=dlg.destroy,
         ).pack(side="right")
 
@@ -386,23 +587,46 @@ class RollEaseDesktopApp(tk.Tk):
             ).pack(fill="x")
 
     def _on_close(self):
-        self.lan_server.stop()
+        # 立即隐藏主窗避免体感卡顿；释放地图后台拉图线程与局域网服务（后台异步 stop 绝不阻塞 UI 线程）
+        try:
+            self.withdraw()
+        except Exception:
+            pass
+        mw = getattr(self, "_active_map_widget", None)
+        if mw is not None and hasattr(mw, "running"):
+            try:
+                mw.running = False
+            except Exception:
+                pass
+        try:
+            threading.Thread(target=self.lan_server.stop, daemon=True).start()
+        except Exception:
+            pass
         try:
             self.store.conn.close()
         except Exception:
             pass
-        self.destroy()
+        try:
+            self.quit()
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
 
     def _apply_ui_scale_tokens(self):
+        """小 / 中 / 大三档统一等比缩放系数：字体、行高、图标、边距、栏宽全部按同一比例联动。"""
         presets = {
-            "small": (0, 1.00),
-            "medium": (2, 1.14),
-            "large": (4, 1.28),
+            "small": 1.00,
+            "medium": 1.18,
+            "large": 1.36,
         }
-        self._font_delta, self._dim_scale = presets.get(self.ui_scale, (0, 1.00))
+        self._dim_scale = presets.get(self.ui_scale, 1.00)
+        self._font_delta = int(round((self._dim_scale - 1.0) * 10))
 
     def _pt(self, base: int) -> int:
-        return max(8, base + self._font_delta)
+        return max(8, int(round(base * self._dim_scale)))
 
     def _px(self, base: int) -> int:
         return max(1, int(round(base * self._dim_scale)))
@@ -471,14 +695,14 @@ class RollEaseDesktopApp(tk.Tk):
 
         m_edit = tk.Menu(menubar, tearoff=0)
         m_edit.add_command(label="全选当前卷照片 (Ctrl+A)", command=self._select_all_current_photos)
-        m_edit.add_command(label="仅选中当前帧", command=self._clear_multi_selection)
+        m_edit.add_command(label="仅选中当前照片", command=self._clear_multi_selection)
         m_edit.add_separator()
         m_edit.add_command(label="星标 / 取消星标 (S)", command=self._shortcut_star_selected)
         m_edit.add_command(label="顺时针旋转 90° (R)", command=lambda: self._shortcut_rotate_selected(90))
         m_edit.add_command(label="逆时针旋转 90°", command=lambda: self._shortcut_rotate_selected(-90))
         m_edit.add_separator()
-        m_edit.add_command(label="编辑当前帧拍摄参数/笔记...", command=self._action_edit_current_frame_note)
-        m_edit.add_command(label="编辑本帧 GPS...", command=self._edit_selected_tray_gps)
+        m_edit.add_command(label="编辑当前照片参数/笔记...", command=self._action_edit_current_frame_note)
+        m_edit.add_command(label="编辑本张 GPS...", command=self._edit_selected_tray_gps)
         m_edit.add_command(label="在地图中查看 GPS", command=self._open_selected_tray_map)
         menubar.add_cascade(label="编辑", menu=m_edit)
 
@@ -486,7 +710,7 @@ class RollEaseDesktopApp(tk.Tk):
         m_view.add_command(label="大图平铺（默认）", command=lambda: self._set_view_mode("grid"))
         m_view.add_command(label="分栏预览", command=lambda: self._set_view_mode("split"))
         m_view.add_command(label="单图看图", command=lambda: self._set_view_mode("full"))
-        m_view.add_command(label="切换暗房背景 (F11)", command=self._toggle_dark_slideshow)
+        m_view.add_command(label="切换黑底 / 白底看图 (F11)", command=self._toggle_dark_slideshow)
         m_view.add_command(label="展开 / 折叠看图参数栏", command=self._toggle_full_side_panel)
         m_view.add_separator()
         m_scale = tk.Menu(m_view, tearoff=0)
@@ -535,10 +759,11 @@ class RollEaseDesktopApp(tk.Tk):
         if lang not in (LANG_ZH, LANG_EN):
             return
         self.ui_lang = lang
+        set_active_lang(lang)
         self.store.set_setting("ui_lang", lang)
         self.title(tr(self.ui_lang, "app_title", ver=APP_VERSION))
         self._build_menu()
-        self._refresh_view()
+        self._rebuild_all()
 
     def _action_edit_current_roll_meta(self):
         rec = self._current_record()
@@ -588,16 +813,112 @@ class RollEaseDesktopApp(tk.Tk):
             "Ctrl + A：全选当前卷照片\n"
             "Alt + 滚轮 / Ctrl + 滚轮：平滑连续缩放（15% ~ 400%）\n"
             "Ctrl + 0 / Ctrl + 1：适应窗口 / 100% 原始像素\n"
-            "F11：单图看图切换暗房背景\n"
+            "F11：单图看图切换黑底 / 白底\n"
             "Esc：退出单图看图返回相册",
         )
+
+    def _build_dialog_chrome(
+        self,
+        dlg: tk.Toplevel,
+        title: str,
+        subtitle: str = "",
+        icon_name: str | None = None,
+    ) -> tuple[tk.Frame, tk.Frame]:
+        """统一精美弹窗骨架：柔和外框 + 银白标题抬头条（图标/主标题/副标题）+ 纯白表单主体 + 底部统一操作栏。"""
+        dlg.configure(bg="#EAECEF")
+        outer = tk.Frame(dlg, bg="#C4CAD4", padx=1, pady=1)
+        outer.pack(fill="both", expand=True, padx=self._px(12), pady=self._px(12))
+        shell = tk.Frame(outer, bg="#FFFFFF")
+        shell.pack(fill="both", expand=True)
+
+        # 顶部银白标题栏
+        hdr = tk.Frame(shell, bg="#F5F7FA", padx=self._px(18), pady=self._px(12))
+        hdr.pack(side="top", fill="x")
+        if icon_name:
+            ic = self.assets.get_classic_icon(icon_name, self._px(22))
+            if ic:
+                lbl_ic = tk.Label(hdr, image=ic, bg="#F5F7FA")
+                lbl_ic._ic_ref = ic
+                lbl_ic.pack(side="left", padx=(0, self._px(10)))
+        txt_col = tk.Frame(hdr, bg="#F5F7FA")
+        txt_col.pack(side="left", fill="x", expand=True)
+        tk.Label(txt_col, text=title, font=self._font(11, "bold"), bg="#F5F7FA", fg="#26303C", anchor="w").pack(fill="x")
+        if subtitle:
+            tk.Label(txt_col, text=subtitle, font=self._font(8), bg="#F5F7FA", fg="#687382", anchor="w").pack(fill="x", pady=(2, 0))
+        tk.Frame(shell, bg="#DCE1E8", height=1).pack(side="top", fill="x")
+
+        # 底部统一操作栏（先 pack bottom 保证大字号下按钮永不被挤出）
+        foot = tk.Frame(shell, bg="#F5F7FA", padx=self._px(18), pady=self._px(10))
+        foot.pack(side="bottom", fill="x")
+        tk.Frame(shell, bg="#DCE1E8", height=1).pack(side="bottom", fill="x")
+
+        # 中部纯白内容区
+        body = tk.Frame(shell, bg="#FFFFFF", padx=self._px(18), pady=self._px(14))
+        body.pack(side="top", fill="both", expand=True)
+        return body, foot
+
+    def _make_styled_entry(
+        self,
+        parent: tk.Misc,
+        textvariable: tk.StringVar | None = None,
+        font: tuple | None = None,
+        width: int | None = None,
+    ) -> tuple[tk.Frame, tk.Entry]:
+        """统一扁平细边框 + 聚焦钢蓝高光输入框（替代原生粗糙凹陷框）。"""
+        box = tk.Frame(parent, bg="#FFFFFF", highlightbackground="#C4CBD5", highlightcolor="#3B79B0", highlightthickness=1)
+        kw = {"font": font or self._font(10), "bg": "#FFFFFF", "fg": self.skin.text, "relief": "flat", "bd": 0}
+        if textvariable is not None:
+            kw["textvariable"] = textvariable
+        if width is not None:
+            kw["width"] = width
+        ent = tk.Entry(box, **kw)
+        ent.pack(fill="x", expand=True, padx=self._px(8), pady=self._px(5))
+        ent.bind("<FocusIn>", lambda _e: box.configure(highlightbackground="#3B79B0", highlightthickness=2))
+        ent.bind("<FocusOut>", lambda _e: box.configure(highlightbackground="#C4CBD5", highlightthickness=1))
+        return box, ent
+
+    def _center_dialog(
+        self,
+        dlg: tk.Toplevel,
+        min_w: int = 480,
+        min_h: int = 280,
+        max_w_frac: float = 0.90,
+        max_h_frac: float = 0.90,
+        resizable: bool = True,
+    ):
+        """统一弹窗自适应尺寸 + 居中到主窗口中央（自动适配小/中/大字号与高 DPI，杜绝左上角弹出与内容裁切）。"""
+        dlg.update_idletasks()
+        self.update_idletasks()
+        sw = max(800, dlg.winfo_screenwidth())
+        sh = max(600, dlg.winfo_screenheight())
+        max_w = int(sw * max_w_frac)
+        max_h = int(sh * max_h_frac)
+        req_w = dlg.winfo_reqwidth() + self._px(28)
+        req_h = dlg.winfo_reqheight() + self._px(28)
+        w = min(max(self._px(min_w), req_w), max_w)
+        h = min(max(self._px(min_h), req_h), max_h)
+        parent_w = max(self.winfo_width(), 640)
+        parent_h = max(self.winfo_height(), 480)
+        px = self.winfo_rootx() + (parent_w - w) // 2
+        py = self.winfo_rooty() + (parent_h - h) // 2
+        px = max(20, min(px, sw - w - 20))
+        py = max(20, min(py, sh - h - 48))
+        dlg.geometry(f"{w}x{h}+{px}+{py}")
+        dlg.minsize(min(w, self._px(min_w)), min(h, self._px(min_h)))
+        dlg.resizable(resizable, resizable)
+        dlg.deiconify()
+        dlg.lift()
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
 
     def _show_about_dialog(self):
         s = self.skin
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"关于 RollEase Desktop {APP_VERSION}")
         dlg.configure(bg=s.bg)
-        dlg.resizable(False, False)
         dlg.transient(self)
         dlg.grab_set()
         apply_windows_glass(dlg)
@@ -653,11 +974,12 @@ class RollEaseDesktopApp(tk.Tk):
 
         row = tk.Frame(card, bg=s.surface)
         row.pack(fill="x", pady=(14, 0))
-        ClassicPillButton(row, text="检查更新", height=30, radius=7, font=self._font(9, "bold"),
+        ClassicPillButton(row, text="检查更新", height=self._px(30), radius=7, font=self._font(9, "bold"),
                           parent_bg=s.surface, command=check_update).pack(side="left")
-        ClassicPillButton(row, text="关闭", height=30, radius=7, font=self._font(9),
+        ClassicPillButton(row, text="关闭", height=self._px(30), radius=7, font=self._font(9),
                           parent_bg=s.surface, command=dlg.destroy).pack(side="right")
 
+        self._center_dialog(dlg, min_w=520, min_h=300, resizable=False)
         check_update()
 
     def _rebuild_all(self):
@@ -716,50 +1038,58 @@ class RollEaseDesktopApp(tk.Tk):
         s = self.skin
         self._ui_refs.clear()
 
-        # 1. 顶部 经典 动作工具栏（自适应高度，绝不在高 DPI 下纵向裁切过滤器）
-        self.top_bar = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, padx=10, pady=4)
+        # 1. 顶部 经典 动作工具栏（自适应高度，随小/中/大等比缩放）
+        self.top_bar = tk.Frame(
+            self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1,
+            padx=self._px(10), pady=self._px(4),
+        )
         self.top_bar.pack(side="top", fill="x")
         self._populate_top_bar()
 
-        # 2. 先打包底部固定底栏与 19px 纤细钢蓝信息条，最后打包中部 expand 区域，
-        #    彻底根治 1060×680 最小窗口下底栏被挤出裁切的问题（P1-C）！
-        self.dock = tk.Frame(self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1, height=max(60, self._px(60)), padx=10, pady=4)
+        # 2. 先打包底部固定底栏与纤细钢蓝信息条，最后打包中部 expand 区域
+        self.dock = tk.Frame(
+            self, bg=s.chrome_bg, highlightbackground=s.border, highlightthickness=1,
+            height=self._px(62), padx=self._px(10), pady=self._px(4),
+        )
         self.dock.pack(side="bottom", fill="x")
         self.dock.pack_propagate(False)
         dock = self.dock
 
-        bar_h = self._px(19)
+        bar_h = self._px(21)
         self.slim_blue_cv = tk.Canvas(self, height=bar_h, bg="#497CA7", highlightthickness=0, bd=0)
         self.slim_blue_cv.pack(side="bottom", fill="x")
         self._slim_blue_ref = render_classic_slim_blue_bar(2600, bar_h)
         self.slim_blue_cv.create_image(0, 0, anchor="nw", image=self._slim_blue_ref)
         self.slim_blue_text_id = self.slim_blue_cv.create_text(
-            14, bar_h // 2, anchor="w",
+            self._px(14), bar_h // 2, anchor="w",
             text=f"RollEase Desktop {APP_VERSION} · 单击缩略图按文件名顺序预览拍摄参数（不自动改写原图 EXIF）",
             font=self._font(8), fill="#FFFFFF",
         )
 
-        # 3. 中部左右双沉孔立体框架 + 经典 标志性 7px 三点压纹分隔栏（最后 pack 占满剩余空间）
-        mid_shell = tk.Frame(self, bg="#E5E7EB", padx=4, pady=4)
+        # 3. 中部左右双沉孔立体框架 + 经典 标志性三点压纹分隔栏（最后 pack 占满剩余空间）
+        mid_shell = tk.Frame(self, bg="#E5E7EB", padx=self._px(4), pady=self._px(4))
         mid_shell.pack(side="top", fill="both", expand=True)
 
         left_frame_outer, self.left_host = make_classic_sunken_pane(mid_shell, inner_bg=s.sidebar_bg)
-        left_frame_outer.configure(width=self._px(216))
+        left_frame_outer.configure(width=self._px(228))
         left_frame_outer.pack_propagate(False)
         left_frame_outer.pack(side="left", fill="y")
 
-        ClassicSplitter(mid_shell, left_frame_outer, min_w=self._px(176), max_w=self._px(400)).pack(side="left", fill="y")
+        ClassicSplitter(mid_shell, left_frame_outer, min_w=self._px(184), max_w=self._px(440)).pack(side="left", fill="y")
 
         right_frame_outer, self.stage_host = make_classic_sunken_pane(mid_shell, inner_bg=s.bg)
         right_frame_outer.pack(side="left", fill="both", expand=True)
 
         # 左：白色沉孔「照片托盘 Photo Tray」
-        tray_box = tk.Frame(dock, bg="#FFFFFF", highlightbackground="#B4BAC4", highlightthickness=1, width=self._px(236), height=self._px(48), padx=6, pady=2)
+        tray_box = tk.Frame(
+            dock, bg="#FFFFFF", highlightbackground="#B4BAC4", highlightthickness=1,
+            width=self._px(244), height=self._px(48), padx=self._px(6), pady=self._px(2),
+        )
         tray_box.pack(side="left")
         tray_box.pack_propagate(False)
 
         thumb_holder = tk.Frame(tray_box, bg="#F0F2F5", width=self._px(50), height=self._px(38), highlightbackground="#C8CDD6", highlightthickness=1)
-        thumb_holder.pack(side="left", padx=(0, 8))
+        thumb_holder.pack(side="left", padx=(0, self._px(8)))
         thumb_holder.pack_propagate(False)
         self.tray_thumb_lbl = tk.Label(thumb_holder, bg="#F0F2F5", text="—", font=self._font(8), fg="#9AA2AE")
         self.tray_thumb_lbl.pack(fill="both", expand=True)
@@ -770,25 +1100,25 @@ class RollEaseDesktopApp(tk.Tk):
         )
         self.tray_info_lbl.pack(side="left", fill="both", expand=True)
 
-        # 中：1 个 Classic 经典翠绿主按钮（写入 EXIF+GPS）+ 2 个轻银次级动作
+        # 中：1 个 Classic 经典翠绿主按钮（写入 EXIF+GPS）+ 2 个轻银次级动作（图标同步等比缩放）
         act_dock = tk.Frame(dock, bg=s.chrome_bg)
-        act_dock.pack(side="left", padx=(14, 10))
+        act_dock.pack(side="left", padx=(self._px(14), self._px(10)))
 
         ClassicPillButton(
-            act_dock, text="写入 EXIF+GPS", icon=self.assets.get_classic_icon("exif", 16),
-            variant="green", command=self._action_write_current_exif, height=self._px(30), radius=6,
+            act_dock, text="写入 EXIF+GPS", icon=self.assets.get_classic_icon("exif", self._px(16)),
+            variant="green", command=self._action_write_current_exif, height=self._px(30), radius=self._px(6),
             font=self._font(9, "bold"), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, self._px(6)))
         ClassicPillButton(
-            act_dock, text="设 GPS", icon=self.assets.get_classic_icon("gps", 15),
-            command=self._edit_selected_tray_gps, height=self._px(28), radius=5,
+            act_dock, text="设 GPS", icon=self.assets.get_classic_icon("gps", self._px(15)),
+            command=self._edit_selected_tray_gps, height=self._px(28), radius=self._px(5),
             font=self._font(8), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=3)
+        ).pack(side="left", padx=self._px(3))
         ClassicPillButton(
-            act_dock, text="导入 GPX", icon=self.assets.get_classic_icon("import_gpx", 15),
-            command=self._action_import_gpx_current, height=self._px(28), radius=5,
+            act_dock, text="导入 GPX", icon=self.assets.get_classic_icon("import_gpx", self._px(15)),
+            command=self._action_import_gpx_current, height=self._px(28), radius=self._px(5),
             font=self._font(8), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=3)
+        ).pack(side="left", padx=self._px(3))
 
         # 右：经典 冰蓝沉孔竖椭圆缩放滑块 + 右下角 4 格相连工具图标条（全量随小/中/大等比缩放）
         right_dock = tk.Frame(dock, bg=s.chrome_bg)
@@ -830,8 +1160,9 @@ class RollEaseDesktopApp(tk.Tk):
         for w in self.top_bar.winfo_children():
             w.destroy()
 
-        bar_h = self._px(29)
-        ic_sz = self._px(16)
+        bar_h = self._px(30)
+        ic_sz = self._px(17)
+        rad = self._px(6)
 
         def _open_import_menu():
             menu = tk.Menu(self, tearoff=0)
@@ -847,11 +1178,11 @@ class RollEaseDesktopApp(tk.Tk):
 
         ClassicPillButton(
             self.top_bar, text="导入 ▾", icon=self.assets.get_classic_icon("roll_folder", ic_sz),
-            variant="silver", command=_open_import_menu, height=bar_h, radius=6,
+            variant="silver", command=_open_import_menu, height=bar_h, radius=rad,
             font=self._font(9, "bold"), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(0, 4), pady=3)
+        ).pack(side="left", padx=(0, self._px(5)), pady=self._px(3))
 
-        tk.Frame(self.top_bar, bg=s.border, width=1, height=self._px(22)).pack(side="left", padx=(0, 6), pady=6)
+        tk.Frame(self.top_bar, bg=s.border, width=1, height=self._px(22)).pack(side="left", padx=(0, self._px(6)), pady=self._px(6))
 
         ClassicSegmentedBar(
             self.top_bar,
@@ -861,10 +1192,10 @@ class RollEaseDesktopApp(tk.Tk):
                 ("full", "单图看图", None, self.current_tab == "albums" and self.view_mode == "full", lambda: (self._set_view_mode("full"), self._switch_tab("albums") if self.current_tab != "albums" else None)),
             ],
             height=bar_h,
-            radius=6,
+            radius=rad,
             font=self._font(9),
             parent_bg=s.chrome_bg,
-        ).pack(side="left", pady=3)
+        ).pack(side="left", pady=self._px(3))
 
         def _clear_all_filters():
             self._filter_only_starred = False
@@ -893,15 +1224,15 @@ class RollEaseDesktopApp(tk.Tk):
         ClassicPillButton(
             self.top_bar, text=(f"筛选 ({active_filters}) ▾" if active_filters else "筛选 ▾"),
             variant=("blue" if active_filters else "silver"), command=_open_filter_menu,
-            height=bar_h, radius=6, font=self._font(9), parent_bg=s.chrome_bg,
-        ).pack(side="left", padx=(6, 0), pady=3)
+            height=bar_h, radius=rad, font=self._font(9), parent_bg=s.chrome_bg,
+        ).pack(side="left", padx=(self._px(6), 0), pady=self._px(3))
 
-        # 右侧最右：蓝框实时搜索框（等比缩放放大镜）
-        search_box = tk.Frame(self.top_bar, bg="#FFFFFF", highlightbackground="#7BA3C7", highlightthickness=1, padx=6, pady=3)
-        search_box.pack(side="right", padx=(6, 0), pady=3)
+        # 右侧最右：蓝框实时搜索框（等比缩放放大镜与内边距）
+        search_box = tk.Frame(self.top_bar, bg="#FFFFFF", highlightbackground="#7BA3C7", highlightthickness=1, padx=self._px(6), pady=self._px(3))
+        search_box.pack(side="right", padx=(self._px(6), 0), pady=self._px(3))
         lens_ic = render_classic_search_lens(ic_sz)
         self._ui_refs.append(lens_ic)
-        tk.Label(search_box, image=lens_ic, bg="#FFFFFF").pack(side="left", padx=(0, 4))
+        tk.Label(search_box, image=lens_ic, bg="#FFFFFF").pack(side="left", padx=(0, self._px(4)))
         ent = tk.Entry(search_box, textvariable=self._search_var, width=13, font=self._font(9), bg="#FFFFFF", fg=s.text, relief="flat")
         ent.pack(side="left")
         ent.bind("<Return>", lambda _e: self._apply_search_filter())
@@ -947,7 +1278,7 @@ class RollEaseDesktopApp(tk.Tk):
 
     @staticmethod
     def _record_remote_id(rec: dict) -> int | None:
-        """统一获取 load_records 的帧级 EXIF 关联键（remoteId，向下兼容旧 dict 的 id）。"""
+        """统一获取 load_records 的逐张 EXIF 关联键（remoteId，向下兼容旧 dict 的 id）。"""
         rid = rec.get("remoteId")
         if rid is not None:
             return int(rid)
@@ -1001,12 +1332,64 @@ class RollEaseDesktopApp(tk.Tk):
         if self.winfo_exists():
             self.after(150, self._poll_lan_events)
 
-    def _dispatch_mousewheel(self, event):
-        if isinstance(event.widget, ZoomPanCanvas):
+    def _live_roll_photo_count(self, rec: dict) -> int:
+        """实时读取已关联本地目录的实际照片数（与右侧相册抬头一致）；未关联目录的纯手机记录回退 shotCount。"""
+        album_dir = self.store.resolve_album_dir(rec.get("albumRelPath"))
+        if album_dir is not None and album_dir.exists():
+            try:
+                return len(list_roll_photos(album_dir))
+            except Exception:
+                pass
+        return int(rec.get("shotCount") or 0)
+
+    def _on_window_focus_in(self, event):
+        if event.widget is not self:
             return
-        cv = self._active_wheel_canvas
-        if cv is not None and cv.winfo_exists():
-            cv.yview_scroll(-1 * (event.delta // 120), "units")
+        import time
+        now = time.monotonic()
+        if now - self._last_focus_sync_ts < 2.0:
+            return
+        self._last_focus_sync_ts = now
+        try:
+            records = self.store.get_load_records()
+            new_counts = {r["syncId"]: self._live_roll_photo_count(r) for r in records}
+            if new_counts != self._last_live_counts:
+                prev_sel_cnt = self._last_live_counts.get(self.selected_roll_id or "")
+                cur_sel_cnt = new_counts.get(self.selected_roll_id or "")
+                self._last_live_counts = new_counts
+                self._build_classic_left_tree()
+                if self.current_tab == "albums" and prev_sel_cnt is not None and cur_sel_cnt != prev_sel_cnt:
+                    self._render_classic_album_wall()
+        except Exception:
+            pass
+
+    def _dispatch_mousewheel(self, event):
+        """严格按鼠标指针正下方的实际控件分发滚轮，彻底杜绝右侧操作时左侧工具栏跟着乱滚。"""
+        w = self.winfo_containing(event.x_root, event.y_root)
+        cur = w
+        active_map = getattr(self, "_active_map_widget", None)
+        while cur is not None:
+            if isinstance(cur, (ZoomPanCanvas, OfflineVectorMapCanvas)):
+                if event.widget is not cur:
+                    ev_local = type("_WheelEv", (), {
+                        "delta": event.delta,
+                        "state": event.state,
+                        "x": event.x_root - cur.winfo_rootx(),
+                        "y": event.y_root - cur.winfo_rooty(),
+                    })()
+                    cur._on_wheel(ev_local)
+                return "break"
+            if active_map is not None and cur is active_map:
+                # 在线地图由 TkinterMapView 自身处理滚轮缩放，绝不冒泡到左侧目录树
+                return
+            if isinstance(cur, (ttk.Treeview, tk.Listbox, tk.Text)):
+                return
+            if cur in self._wheel_canvases and cur.winfo_exists():
+                cur.yview_scroll(-1 * (event.delta // 120), "units")
+                return "break"
+            if cur is self:
+                break
+            cur = getattr(cur, "master", None)
 
     def _shortcut_zoom_canvas(self, action: str):
         if isinstance(self.focus_get(), tk.Entry):
@@ -1024,13 +1407,26 @@ class RollEaseDesktopApp(tk.Tk):
             zc.set_zoom(1.0, fast=False)
 
     def _bind_canvas_wheel(self, cv: tk.Canvas):
-        cv.bind("<Enter>", lambda _e, c=cv: setattr(self, "_active_wheel_canvas", c))
-        cv.bind("<Leave>", lambda _e, c=cv: setattr(self, "_active_wheel_canvas", None) if self._active_wheel_canvas is c else None)
+        # 清理已销毁的旧画布引用并登记当前可滚动画布
+        self._wheel_canvases = {c for c in self._wheel_canvases if c.winfo_exists()}
+        self._wheel_canvases.add(cv)
 
     def _load_preview_pil(self, path: Path, rot_override: int | None = None, max_side: int = 1200) -> Image.Image:
-        """应用 EXIF 方向校正 + 非破坏性旋转缓存（兼容奥林巴斯 ORF / 哈苏 FFF 等主流相机 RAW；支持后台线程传入 rot_override 避免跨线程读 SQLite）。"""
+        """应用 EXIF 方向校正 + 非破坏性旋转缓存（兼容奥林巴斯 ORF / 哈苏 FFF 等主流相机 RAW；缩略图档优先抽取 RAW 内嵌预览提速 100 倍）。"""
+        im = None
         if path.suffix.lower() in RAW_EXTS:
-            im = load_scan_image(path, max_side=max(1200, int(max_side)))
+            if max_side <= 640:
+                try:
+                    import io
+                    import rawpy
+                    with rawpy.imread(str(path)) as rp:
+                        th = rp.extract_thumb()
+                        if th.format == rawpy.ThumbFormat.JPEG:
+                            im = ImageOps.exif_transpose(Image.open(io.BytesIO(th.data))).convert("RGB")
+                except Exception:
+                    im = None
+            if im is None:
+                im = load_scan_image(path, max_side=max(1200, int(max_side)))
         else:
             with Image.open(path) as raw:
                 im = ImageOps.exif_transpose(raw).copy()
@@ -1238,7 +1634,7 @@ class RollEaseDesktopApp(tk.Tk):
         menu.add_command(label="左转 90°（仅预览）", command=lambda p=path, f=frame_no: (self.store.rotate_photo_preview(p, -90), self._active_refresh_single_cb(f, p) if self._active_refresh_single_cb else self._render_classic_album_wall()))
         menu.add_command(label="右转 90°（仅预览 · R）", command=lambda p=path, f=frame_no: (self.store.rotate_photo_preview(p, 90), self._active_refresh_single_cb(f, p) if self._active_refresh_single_cb else self._render_classic_album_wall()))
         menu.add_separator()
-        menu.add_command(label="编辑本帧 GPS...", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta))
+        menu.add_command(label="编辑本张 GPS...", command=lambda: self._edit_single_frame_gps_dialog(rec, frame_no, fmeta))
         if fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None:
             menu.add_command(label="在地图中查看", command=lambda: self._open_gps_in_map(float(fmeta["latitude"]), float(fmeta["longitude"])))
         menu.add_command(label="在资源管理器中定位此照片", command=lambda p=path: subprocess.run(["explorer", "/select,", str(p)], check=False))
@@ -1282,7 +1678,7 @@ class RollEaseDesktopApp(tk.Tk):
         for w in self.left_host.winfo_children():
             w.destroy()
         cv = tk.Canvas(self.left_host, bg=s.sidebar_bg, highlightthickness=0, bd=0, cursor="hand2")
-        sb = ClassicScrollbar(self.left_host, command=cv.yview, width=15, parent_bg=s.sidebar_bg)
+        sb = ClassicScrollbar(self.left_host, command=cv.yview, width=self._px(15), parent_bg=s.sidebar_bg)
         cv.configure(yscrollcommand=sb.set)
         cv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -1442,10 +1838,10 @@ class RollEaseDesktopApp(tk.Tk):
                 unsynced_infos.append((r, g_cnt))
 
         y_cur = [0]
-        hdr_h = self._px(25)
-        row_h = self._px(24)
-        yr_h = self._px(20)
-        ic_sz = self._px(15)
+        hdr_h = self._px(27)
+        row_h = self._px(26)
+        yr_h = self._px(22)
+        ic_sz = self._px(16)
         f_hdr = self._font(9, "bold")
         f_row = self._font(9)
         f_cnt = self._font(8)
@@ -1464,13 +1860,17 @@ class RollEaseDesktopApp(tk.Tk):
             y1 = y0 + hdr_h
             bg_im = self._get_left_hdr_img(w, hdr_h, False)
             bg_id = cv.create_image(0, y0, anchor="nw", image=bg_im)
-            cx, cy = 13, y0 + hdr_h // 2
-            cv.create_oval(cx - 6, cy - 6, cx + 6, cy + 6, fill="#F7F8FA", outline="#B5BAC3", width=1)
+            r_dot = self._px(6)
+            cx = self._px(14)
+            cy = y0 + hdr_h // 2
+            tri_a = self._px(3)
+            tri_b = self._px(2)
+            cv.create_oval(cx - r_dot, cy - r_dot, cx + r_dot, cy + r_dot, fill="#F7F8FA", outline="#B5BAC3", width=1)
             if is_col:
-                cv.create_polygon(cx - 2, cy - 3, cx + 3, cy, cx - 2, cy + 3, fill="#458B3B", outline="")
+                cv.create_polygon(cx - tri_b, cy - tri_a, cx + tri_a, cy, cx - tri_b, cy + tri_a, fill="#458B3B", outline="")
             else:
-                cv.create_polygon(cx - 3, cy - 2, cx + 3, cy - 2, cx, cy + 3, fill="#458B3B", outline="")
-            cv.create_text(25, cy, anchor="w", text=title, font=f_hdr, fill="#3A4048")
+                cv.create_polygon(cx - tri_a, cy - tri_b, cx + tri_a, cy - tri_b, cx, cy + tri_a, fill="#458B3B", outline="")
+            cv.create_text(cx + r_dot + self._px(7), cy, anchor="w", text=title, font=f_hdr, fill="#3A4048")
             self._left_tree_items.append({
                 "kind": "header", "key": sec_key, "y0": y0, "y1": y1, "w": w, "h": hdr_h,
                 "bg_id": bg_id, "on_click": lambda _e, k=sec_key: _toggle_sec(k),
@@ -1486,6 +1886,7 @@ class RollEaseDesktopApp(tk.Tk):
             badge_text: str = "",
             on_click=None,
             on_right_click=None,
+            custom_icon: ImageTk.PhotoImage | None = None,
         ):
             y0 = y_cur[0]
             y1 = y0 + row_h
@@ -1496,14 +1897,16 @@ class RollEaseDesktopApp(tk.Tk):
             cfg = "#E6F0F7" if is_sel else s.muted
 
             bg_id = cv.create_rectangle(0, y0, w, y1, fill=bg, outline="")
-            ic = self.assets.get_classic_icon(icon_name, ic_sz)
-            x_txt = 12
+            ic = custom_icon or self.assets.get_classic_icon(icon_name, ic_sz)
+            pad_l = self._px(12)
+            x_txt = pad_l
             if ic:
-                cv.create_image(12, cy, anchor="w", image=ic)
-                x_txt = 12 + ic_sz + 6
+                self._ui_refs.append(ic)
+                cv.create_image(pad_l, cy, anchor="w", image=ic)
+                x_txt = pad_l + ic_sz + self._px(7)
             badge_id = None
             if badge_text:
-                badge_id = cv.create_text(w - 10, cy, anchor="e", text=badge_text, font=f_cnt, fill=cfg)
+                badge_id = cv.create_text(w - self._px(10), cy, anchor="e", text=badge_text, font=f_cnt, fill=cfg)
             text_id = cv.create_text(x_txt, cy, anchor="w", text=label_text, font=f_row, fill=fg)
             item_dict = {
                 "kind": kind, "key": key, "y0": y0, "y1": y1,
@@ -1516,6 +1919,7 @@ class RollEaseDesktopApp(tk.Tk):
 
         def _render_roll_rows(items: list[tuple[dict, int]], icon_name: str, group_by_year: bool = False):
             last_year = None
+            max_chars = max(10, int((w - self._px(108)) / max(8, self._px(10))))
             for r, _g_cnt in items:
                 if group_by_year:
                     yr = fmt_year(r.get("loadedDateMillis"))
@@ -1524,11 +1928,11 @@ class RollEaseDesktopApp(tk.Tk):
                         y0 = y_cur[0]
                         y1 = y0 + yr_h
                         cy = y0 + yr_h // 2
-                        cv.create_text(10, cy, anchor="w", text=yr, font=f_yr, fill="#858C96")
-                        cv.create_line(44, cy, w - 10, cy, fill="#D4D7DD")
+                        cv.create_text(self._px(10), cy, anchor="w", text=yr, font=f_yr, fill="#858C96")
+                        cv.create_line(self._px(46), cy, w - self._px(10), cy, fill="#D4D7DD")
                         self._left_tree_items.append({"kind": "year", "key": yr, "y0": y0, "y1": y1})
                         y_cur[0] = y1
-                disp_name = r["filmName"] if len(r["filmName"]) <= 12 else (r["filmName"][:11] + "…")
+                disp_name = r["filmName"] if len(r["filmName"]) <= max_chars else (r["filmName"][:max_chars - 1] + "…")
 
                 def _pick(_e=None, sid=r["syncId"]):
                     self.selected_roll_id = sid
@@ -1539,7 +1943,10 @@ class RollEaseDesktopApp(tk.Tk):
 
                 is_standalone = (classify_roll_bucket(r) == "matched") and (not has_shooting_record(r))
                 row_ic = "exif" if is_standalone else icon_name
-                row_badge = f"[纯本地] ({r.get('shotCount', 0)})" if is_standalone else f"({r.get('shotCount', 0)})"
+                film_ic = self.assets.get_film_icon(r.get("filmName"), ic_sz)
+                live_cnt = self._live_roll_photo_count(r)
+                self._last_live_counts[r["syncId"]] = live_cnt
+                row_badge = f"[纯本地] ({live_cnt})" if is_standalone else f"({live_cnt})"
                 _add_sidebar_row(
                     "roll",
                     r["syncId"],
@@ -1548,6 +1955,7 @@ class RollEaseDesktopApp(tk.Tk):
                     badge_text=row_badge,
                     on_click=_pick,
                     on_right_click=lambda e, rec_item=r: self._show_roll_context_menu(e, rec_item),
+                    custom_icon=film_ic,
                 )
 
         # 左侧顶部：「快捷访问」
@@ -1655,7 +2063,7 @@ class RollEaseDesktopApp(tk.Tk):
                 # 只读文件头获取分辨率 + 复用 640px 缓存生成托盘缩略图，避免单次点击对大 TIFF 重复整图解码（P2-H）
                 with Image.open(path) as raw_hdr:
                     res_txt = f"{raw_hdr.width}×{raw_hdr.height}"
-                self._tray_thumb_ref = self._get_cached_thumb(path, 50, 38, fast=False)
+                self._tray_thumb_ref = self._get_cached_thumb(path, self._px(50), self._px(38), fast=False)
                 self.tray_thumb_lbl.config(image=self._tray_thumb_ref, text="", bg="#FFFFFF")
             except Exception:
                 self.tray_thumb_lbl.config(image="", text="—", bg="#F0F2F5")
@@ -1667,7 +2075,7 @@ class RollEaseDesktopApp(tk.Tk):
             spec_bits = [b for b in (specs["lens"], specs["aperture"], specs["shutter"], specs["iso"]) if b]
             spec_str = " · ".join(spec_bits)
             gps_txt = f"GPS {specs['gps']}" if specs["gps"] else "无 GPS"
-            name_txt = path.name if path else f"第 #{frame_no:02d} 帧"
+            name_txt = path.name if path else f"第 #{frame_no:02d} 张"
             bar_parts = [f"#{frame_no:02d} {name_txt}"]
             if spec_str:
                 bar_parts.append(spec_str)
@@ -1704,7 +2112,7 @@ class RollEaseDesktopApp(tk.Tk):
         exifs = {int(e["frame"]): e for e in self.store.get_frame_exif_for_record(rec)}
         fm = exifs.get(self.selected_frame_no)
         if not fm or fm.get("latitude") is None or fm.get("longitude") is None:
-            messagebox.showinfo("暂无 GPS", f"第 #{self.selected_frame_no:02d} 帧暂无 GPS，请先点击底部「设 GPS」或「导入 GPX」。")
+            messagebox.showinfo("暂无 GPS", f"第 #{self.selected_frame_no:02d} 张暂无 GPS，请先点击底部「设 GPS」或「导入 GPX」。")
             return
         self._open_gps_in_map(float(fm["latitude"]), float(fm["longitude"]))
 
@@ -1769,23 +2177,23 @@ class RollEaseDesktopApp(tk.Tk):
             tk.Label(
                 empty,
                 text="像 Classic 一样，先导入电脑里存放冲洗好胶片照片的文件夹吧！\n\n支持选择单卷照片目录，或直接选择整个「胶片成片总目录」（自动识别所有子卷）。\n导入后，随时可通过「扫码同步」或「导入手机拍摄信息」把相机、胶卷型号、笔记与 GPS 匹配写入 EXIF。",
-                font=("Microsoft YaHei UI", 10),
+                font=self._font(10),
                 bg=s.bg,
                 fg=s.muted,
                 justify="center",
-            ).pack(pady=(0, 16))
+            ).pack(pady=(0, self._px(16)))
             btn_bar = tk.Frame(empty, bg=s.bg)
             btn_bar.pack()
             ClassicPillButton(
-                btn_bar, text="导入本地照片文件夹", icon=self.assets.get_classic_icon("roll_folder", 20),
-                variant="green", height=38, radius=9, font=("Microsoft YaHei UI", 10, "bold"), parent_bg=s.bg,
+                btn_bar, text="导入本地照片文件夹", icon=self.assets.get_classic_icon("roll_folder", self._px(20)),
+                variant="blue", height=self._px(38), radius=self._px(9), font=self._font(10, "bold"), parent_bg=s.bg,
                 command=self._import_local_photo_folder,
-            ).pack(side="left", padx=6)
+            ).pack(side="left", padx=self._px(6))
             ClassicPillButton(
-                btn_bar, text="局域网扫码导入手机信息", icon=self.assets.get_classic_icon("sync", 20),
-                variant="blue", height=38, radius=9, font=("Microsoft YaHei UI", 10), parent_bg=s.bg,
+                btn_bar, text="局域网扫码导入手机信息", icon=self.assets.get_classic_icon("sync", self._px(20)),
+                variant="silver", height=self._px(38), radius=self._px(9), font=self._font(10), parent_bg=s.bg,
                 command=lambda: self._switch_tab("sync"),
-            ).pack(side="left", padx=6)
+            ).pack(side="left", padx=self._px(6))
             return
 
         frame_exif = self.store.get_frame_exif_for_record(rec)
@@ -1803,7 +2211,7 @@ class RollEaseDesktopApp(tk.Tk):
             self._render_inline_fullscreen_viewer(rec, photos, fno, frame_map, exif_by_frame)
             return
 
-        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=22, pady=10)
+        hdr = tk.Frame(self.stage_host, bg=s.bg, padx=self._px(22), pady=self._px(10))
         hdr.pack(fill="x")
 
         # 第 1 行（grid）：左为 Georgia 标题，右为主操作按钮（绿按钮），永不与次级链接抢宽度
@@ -1813,7 +2221,11 @@ class RollEaseDesktopApp(tk.Tk):
 
         # 官方 经典 constants.ui: alayout_titleFont=Georgia, alayout_titleSize=20, alayout_titleColor=#634B45
         title_box = tk.Frame(top_row, bg=s.bg)
-        title_box.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        title_box.grid(row=0, column=0, sticky="ew", padx=(0, self._px(10)))
+        hdr_film_ic = self.assets.get_film_icon(rec.get("filmName"), self._px(36))
+        if hdr_film_ic is not None:
+            self._ui_refs.append(hdr_film_ic)
+            tk.Label(title_box, image=hdr_film_ic, bg=s.bg).pack(side="left", padx=(0, self._px(10)))
         tk.Label(title_box, text=rec["filmName"], font=self._font(20, family="Georgia"), bg=s.bg, fg="#634B45", anchor="w").pack(side="left")
 
         bucket = classify_roll_bucket(rec)
@@ -1821,17 +2233,17 @@ class RollEaseDesktopApp(tk.Tk):
             if has_shooting_record(rec):
                 tk.Label(
                     title_box, text="✓ 含拍摄记录", font=self._font(8, "bold"),
-                    bg="#E6F4EA", fg="#1B6E41", padx=8, pady=2,
+                    bg="#E6F4EA", fg="#1B6E41", padx=self._px(8), pady=self._px(2),
                     highlightbackground="#B7DEC4", highlightthickness=1,
-                ).pack(side="left", padx=(10, 0), pady=(4, 0))
+                ).pack(side="left", padx=(self._px(10), 0), pady=(self._px(4), 0))
             else:
                 tk.Label(
                     title_box, text="📁 纯本地相册", font=self._font(8, "bold"),
-                    bg="#F1F3F6", fg="#5C6672", padx=8, pady=2,
+                    bg="#F1F3F6", fg="#5C6672", padx=self._px(8), pady=self._px(2),
                     highlightbackground="#CFD6DF", highlightthickness=1,
-                ).pack(side="left", padx=(10, 0), pady=(4, 0))
+                ).pack(side="left", padx=(self._px(10), 0), pady=(self._px(4), 0))
                 bind_lnk = tk.Label(title_box, text="关联拍摄记录", font=self._font(8), bg=s.bg, fg="#25648B", cursor="hand2")
-                bind_lnk.pack(side="left", padx=(8, 0), pady=(4, 0))
+                bind_lnk.pack(side="left", padx=(self._px(8), 0), pady=(self._px(4), 0))
                 bind_lnk.bind("<Button-1>", lambda _e, r=rec: self._match_phone_roll_dialog(r))
 
         if bucket == "unsynced_album":
@@ -1844,18 +2256,34 @@ class RollEaseDesktopApp(tk.Tk):
             ).pack(side="left", padx=(0, 6))
             ClassicPillButton(
                 act_unsync, text="关联拍摄记录 → 归入相册", icon=self.assets.get_classic_icon("sync", self._px(15)),
-                variant="green", command=lambda r=rec: self._match_phone_roll_dialog(r),
+                variant="blue", command=lambda r=rec: self._match_phone_roll_dialog(r),
                 height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.bg,
             ).pack(side="left")
         elif bucket == "unsynced_info":
-            ClassicPillButton(top_row, text="匹配本地相册 → 归入胶卷相册", icon=self.assets.get_classic_icon("roll_folder", self._px(15)), variant="green", command=lambda: self._match_local_album_dialog(rec), height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.bg).grid(row=0, column=1, sticky="e")
+            ClassicPillButton(top_row, text="匹配本地相册 → 归入胶卷相册", icon=self.assets.get_classic_icon("roll_folder", self._px(15)), variant="blue", command=lambda: self._match_local_album_dialog(rec), height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.bg).grid(row=0, column=1, sticky="e")
 
         # 第 2 行（grid）：左为拍摄日期/相机/张数/GPS 副标题，右为 4 个紧凑操作链接，任何窗口宽度零裁切
         sub_row = tk.Frame(hdr, bg=s.bg)
         sub_row.pack(fill="x", pady=(3, 0))
         sub_row.columnconfigure(0, weight=1)
-        sub_txt = f"{fmt_date(rec.get('loadedDateMillis'))}  ·  {rec['camera']}  ·  {len(photos) if photos else rec.get('shotCount', 0)} 张  ·  GPS {gps_count} 帧"
-        tk.Label(sub_row, text=sub_txt, font=self._font(9), bg=s.bg, fg=s.muted, anchor="w").grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        cam_disp = str(rec.get("camera") or "").strip()
+        if cam_disp == "待匹配相机":
+            cam_disp = ""
+        sub_bits = [
+            fmt_date(rec.get("loadedDateMillis")),
+            *([cam_disp] if cam_disp else []),
+            f"{len(photos) if photos else rec.get('shotCount', 0)} 张",
+            f"GPS {gps_count} 张",
+        ]
+        sub_txt = "  ·  ".join(sub_bits)
+        sub_left = tk.Frame(sub_row, bg=s.bg)
+        sub_left.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        cam_logo_k = self.assets.resolve_cam_logo_key(cam_disp, cameras=self.store.get_cameras()) if cam_disp else None
+        cam_logo_im = self.assets.get_cam_logo(cam_logo_k, self._px(16)) if cam_logo_k else None
+        if cam_logo_im is not None:
+            self._ui_refs.append(cam_logo_im)
+            tk.Label(sub_left, image=cam_logo_im, bg=s.bg).pack(side="left", padx=(0, self._px(8)))
+        tk.Label(sub_left, text=sub_txt, font=self._font(9), bg=s.bg, fg=s.muted, anchor="w").pack(side="left", fill="x", expand=True)
 
         link_box = tk.Frame(sub_row, bg=s.bg)
         link_box.grid(row=0, column=1, sticky="e")
@@ -1870,10 +2298,10 @@ class RollEaseDesktopApp(tk.Tk):
         if album_dir:
             if photos:
                 for l_txt, l_fg, l_fn in [
-                    (tr(self.ui_lang, "link_align_sheet", "底片页对齐"), "#1B6E41", lambda r=rec, d=album_dir, ps=photos: self._contact_sheet_align_dialog(r, d, ps)),
+                    (tr(self.ui_lang, "link_align_sheet", "底片页对齐"), "#25648B", lambda r=rec, d=album_dir, ps=photos: self._contact_sheet_align_dialog(r, d, ps)),
                     (tr(self.ui_lang, "link_contact_sheet", "导出印样"), "#25648B", lambda r=rec, ps=photos: self._export_contact_sheet_dialog(r, ps)),
                     (tr(self.ui_lang, "link_export_starred", "白边卡/精选"), "#25648B", lambda r=rec, ps=photos: self._export_exif_cards_dialog(r, ps)),
-                    ("编辑帧笔记", "#25648B", lambda r=rec: self._edit_frame_note_dialog(r, self.selected_frame_no or 1)),
+                    ("单张笔记", "#25648B", lambda r=rec: self._edit_frame_note_dialog(r, self.selected_frame_no or 1)),
                 ]:
                     lnk_x = tk.Label(link_box, text=l_txt, font=self._font(9), bg=s.bg, fg=l_fg, cursor="hand2")
                     lnk_x.pack(side="left", padx=5)
@@ -1892,7 +2320,7 @@ class RollEaseDesktopApp(tk.Tk):
             empty.pack(expand=True)
             tk.Label(
                 empty,
-                text="这一卷还没有关联本地冲扫成片文件夹\n\n点击上方「匹配本地相册 → 归入胶卷相册」即可按文件名顺序自动匹配逐帧快门、镜头、笔记与 GPS。",
+                text="这一卷还没有关联本地冲扫成片文件夹\n\n点击上方「匹配本地相册 → 归入胶卷相册」即可按文件名顺序自动匹配逐张快门、镜头、笔记与 GPS。",
                 font=("Microsoft YaHei UI", 10),
                 bg=s.bg,
                 fg=s.muted,
@@ -1935,8 +2363,8 @@ class RollEaseDesktopApp(tk.Tk):
         is_split = right_preview_host is not None
 
         scroll_cv = tk.Canvas(parent, bg=s.bg, highlightthickness=0)
-        vsb = ClassicScrollbar(parent, command=scroll_cv.yview, width=15, parent_bg=s.bg)
-        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=14, pady=10)
+        vsb = ClassicScrollbar(parent, command=scroll_cv.yview, width=self._px(15), parent_bg=s.bg)
+        grid_host = tk.Frame(scroll_cv, bg=s.bg, padx=self._px(14), pady=self._px(10))
         grid_win_id = scroll_cv.create_window((0, 0), window=grid_host, anchor="nw")
         grid_host.bind("<Configure>", lambda _e: scroll_cv.configure(scrollregion=scroll_cv.bbox("all")))
         scroll_cv.configure(yscrollcommand=vsb.set)
@@ -2045,13 +2473,13 @@ class RollEaseDesktopApp(tk.Tk):
             """根据当前可视宽度 + 0..100 缩放值计算 (cols, thumb_w, thumb_h)，铺满整屏不留大片空隙。"""
             zoom = max(0, min(100, int(self._thumb_size_var.get())))
             t = (zoom / 100.0) ** 1.30
-            usable = max(180, canvas_w - 28)
-            gutter = 20  # 卡片外框+内白边+左右间距
+            usable = max(180, canvas_w - self._px(28))
+            gutter = self._px(20)  # 卡片外框+内白边+左右间距
 
             if is_split:
                 # 分栏模式：拉到最大时单张铺满整个分栏宽度，竖排成胶片条！
                 max_w = max(180, usable - gutter)
-                min_w = 88
+                min_w = self._px(88)
                 if zoom >= 92:
                     cols = 1
                     tw = max_w
@@ -2064,7 +2492,7 @@ class RollEaseDesktopApp(tk.Tk):
 
             # 大图平铺模式：自适应铺满整个屏幕宽度，最大可拉到接近半屏/全屏大图
             max_w = min(640, max(280, usable - gutter))
-            min_w = 96
+            min_w = self._px(96)
             raw_w = int(min_w + t * max(80, max_w - min_w))
             cols = max(1, usable // (raw_w + gutter))
             # 当照片数不少于列数时，把每张图微调撑满整行宽度，绝不留 1/3 尴尬右侧空白
@@ -2074,6 +2502,8 @@ class RollEaseDesktopApp(tk.Tk):
                 tw = max(min_w, min(max_w, raw_w))
             th = int(tw * 0.78)
             return cols, tw, th
+
+        grid_decode_gen = [0]
 
         def _apply_layout(fast: bool = False):
             if not grid_host.winfo_exists() or not scroll_cv.winfo_exists():
@@ -2088,18 +2518,64 @@ class RollEaseDesktopApp(tk.Tk):
             if sig == last_layout_sig[0]:
                 return
             last_layout_sig[0] = sig
+            grid_decode_gen[0] += 1
+            my_gen = grid_decode_gen[0]
 
+            rotations = self.store.get_photo_rotations()
+            pending_decode: list[tuple[int, Path, tk.Label, int]] = []
             for pos, (fno_i, p, outer, inner_matte, img_lbl) in enumerate(card_entries):
                 inner_matte.config(width=tw, height=th)
-                try:
-                    tk_im = self._get_cached_thumb(p, tw, th, fast=fast)
-                    card_img_refs[fno_i] = tk_im
-                    img_lbl.config(image=tk_im, text="")
-                except Exception:
-                    img_lbl.config(image="", text="无法预览", bg="#F4F5F7", fg="#8A929E")
                 outer.grid(row=pos // cols, column=pos % cols, padx=6, pady=9, sticky="n")
+                # 若已在内存 LRU 缓存中则零延迟同步贴图；冷导入的新 RAW/大 TIFF 放到后台线程异步解码，绝不阻塞主界面！
+                try:
+                    k_str = str(p.resolve()).lower()
+                    mt = p.stat().st_mtime_ns
+                    rot = int(rotations.get(k_str, 0))
+                    with self._preview_cache_lock:
+                        in_mem = (k_str, mt, rot, 640) in self._preview_pil_cache
+                except Exception:
+                    in_mem = False
+                    rot = 0
+                if in_mem:
+                    try:
+                        tk_im = self._get_cached_thumb(p, tw, th, fast=fast)
+                        card_img_refs[fno_i] = tk_im
+                        img_lbl.config(image=tk_im, text="")
+                    except Exception:
+                        img_lbl.config(image="", text="无法预览", bg="#F4F5F7", fg="#8A929E")
+                else:
+                    if fno_i not in card_img_refs:
+                        img_lbl.config(image="", text="…", bg="#F4F5F7", fg="#9AA2AE")
+                    pending_decode.append((fno_i, p, img_lbl, rot))
             self._thumb_refs = list(card_img_refs.values())
             scroll_cv.configure(scrollregion=scroll_cv.bbox("all"))
+
+            if pending_decode:
+                def _bg_decode_batch(items=pending_decode, gen=my_gen, bw=tw, bh=th, is_fast=fast):
+                    resamp = Image.Resampling.BILINEAR if is_fast else Image.Resampling.LANCZOS
+                    for fno_b, pb, lbl_b, rot_b in items:
+                        if grid_decode_gen[0] != gen:
+                            return
+                        try:
+                            base = self._get_base_preview_pil(pb, rot_override=rot_b, max_side=640)
+                            im_b = base.copy()
+                            im_b.thumbnail((bw, bh), resamp)
+                            def _apply_one(f=fno_b, im_ready=im_b, l=lbl_b, g=gen):
+                                if grid_decode_gen[0] != g or not l.winfo_exists():
+                                    return
+                                tk_b = ImageTk.PhotoImage(im_ready)
+                                card_img_refs[f] = tk_b
+                                self._thumb_refs = list(card_img_refs.values())
+                                l.config(image=tk_b, text="", bg="#FFFFFF")
+                            self._post_ui(_apply_one)
+                        except Exception:
+                            def _fail_one(l=lbl_b, g=gen):
+                                if grid_decode_gen[0] != g or not l.winfo_exists():
+                                    return
+                                l.config(image="", text="无法预览", bg="#F4F5F7", fg="#8A929E")
+                            self._post_ui(_fail_one)
+
+                threading.Thread(target=_bg_decode_batch, daemon=True).start()
 
         def _refresh_single_photo(fno: int, path: Path):
             """旋转或标星时仅就地刷新单张缩略图 + 右侧预览图 + 托盘，零整页重建、零闪烁！"""
@@ -2237,6 +2713,7 @@ class RollEaseDesktopApp(tk.Tk):
             on_zoom_change=lambda txt: zoom_lbl.config(text=txt) if zoom_lbl.winfo_exists() else None,
             on_double_click=lambda: self._set_view_mode("full"),
             bare_wheel_zoom=False,
+            on_bare_wheel=lambda d: self._step_selected_photo(d),
         )
         zoom_cv.pack(fill="both", expand=True)
 
@@ -2375,7 +2852,7 @@ class RollEaseDesktopApp(tk.Tk):
         ClassicPillButton(btn_grp, text="↺", height=btn_h_fv, radius=5, width=self._px(28), font=btn_f_fv, parent_bg=bg_bar, command=lambda: self._shortcut_rotate_selected(-90)).pack(side="left", padx=1)
         ClassicPillButton(btn_grp, text="↻", height=btn_h_fv, radius=5, width=self._px(28), font=btn_f_fv, parent_bg=bg_bar, command=lambda: self._shortcut_rotate_selected(90)).pack(side="left", padx=1)
         ClassicPillButton(btn_grp, text="参数", height=btn_h_fv, radius=5, font=btn_f_fv, parent_bg=bg_bar, command=self._toggle_full_side_panel).pack(side="left", padx=1)
-        ClassicPillButton(btn_grp, text=("浅色(F11)" if is_dark else "暗房(F11)"), active=is_dark, height=btn_h_fv, radius=5, font=btn_f_fv, parent_bg=bg_bar, command=self._toggle_dark_slideshow).pack(side="left", padx=1)
+        ClassicPillButton(btn_grp, text=("白底(F11)" if is_dark else "黑底(F11)"), active=is_dark, height=btn_h_fv, radius=5, font=btn_f_fv, parent_bg=bg_bar, command=self._toggle_dark_slideshow).pack(side="left", padx=1)
 
         # 先打包底部 11 槽胶片条与暗房参数 HUD 条，再打包中部主体，保证任何模式下都有拍摄参数预览
         strip = tk.Frame(root_box, bg=bg_strip, height=60, pady=4)
@@ -2422,12 +2899,12 @@ class RollEaseDesktopApp(tk.Tk):
         side.pack_propagate(False)
         tk.Label(side, text="拍摄参数与 EXIF 预览", font=self._font(10, "bold"), bg=side_bg, fg=side_title_fg).pack(side="top", anchor="w", pady=(0, 6))
 
-        # 先打包底部固定操作区，确保「编辑本帧 GPS」「在地图中查看」在任何字号和窗口高度下永不溢出裁切！
+        # 先打包底部固定操作区，确保「编辑本张 GPS」「在地图中查看」在任何字号和窗口高度下永不溢出裁切！
         side_footer = tk.Frame(side, bg=side_bg)
         side_footer.pack(side="bottom", fill="x")
         tk.Frame(side_footer, bg=side_bd, height=1).pack(fill="x", pady=(4, 6))
         ClassicPillButton(
-            side_footer, text="编辑本帧 GPS", icon=self.assets.get_classic_icon("gps", 15), height=self._px(27), radius=6, font=self._font(9), parent_bg=side_bg,
+            side_footer, text="编辑本张 GPS", icon=self.assets.get_classic_icon("gps", 15), height=self._px(27), radius=6, font=self._font(9), parent_bg=side_bg,
             command=lambda: self._edit_single_frame_gps_dialog(state["rec"], state["frame_no"], state["fmeta"]),
         ).pack(fill="x", pady=2)
         side_map_slot = tk.Frame(side_footer, bg=side_bg)
@@ -2609,29 +3086,34 @@ class RollEaseDesktopApp(tk.Tk):
         self._switch_tab("albums")
 
     def _edit_roll_meta_dialog(self, rec: dict):
-        s = self.skin
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"编辑卷信息 — {rec['filmName']}")
-        dlg.geometry("460x320")
-        dlg.configure(bg=s.bg)
         dlg.transient(self)
-        dlg.grab_set()
         apply_windows_glass(dlg)
 
-        outer, card = make_classic_card(dlg, s, padx=16, pady=14)
-        outer.pack(fill="both", expand=True, padx=14, pady=14)
+        card, foot = self._build_dialog_chrome(
+            dlg,
+            title=f"编辑卷信息 — {rec['filmName']}",
+            subtitle="编辑本卷胶卷型号、相机、冲扫店与整卷备注",
+            icon_name="roll_folder",
+        )
 
+        raw_cam_edit = str(rec.get("camera") or "").strip()
         fields = [
             ("胶卷型号", rec.get("filmName") or ""),
-            ("拍摄相机", rec.get("camera") or ""),
+            ("拍摄相机", "" if raw_cam_edit == "待匹配相机" else raw_cam_edit),
             ("冲扫店", rec.get("labName") or ""),
             ("整卷备注", rec.get("shootNote") or ""),
         ]
         vars_list: list[tk.StringVar] = []
-        for lbl, init in fields:
-            tk.Label(card, text=lbl, font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(4, 2))
+        for idx_f, (lbl, init) in enumerate(fields):
+            tk.Label(card, text=lbl, font=self._font(9, "bold"), bg="#FFFFFF", fg="#475362").pack(anchor="w", pady=(0 if idx_f == 0 else 8, 4))
             v = tk.StringVar(value=init)
-            tk.Entry(card, textvariable=v, font=("Microsoft YaHei UI", 10), bg=s.surface_alt, fg=s.text).pack(fill="x", ipady=3)
+            box, ent = self._make_styled_entry(card, textvariable=v, font=self._font(10))
+            box.pack(fill="x")
+            if idx_f == 0:
+                ent.focus_set()
             vars_list.append(v)
 
         def _save():
@@ -2645,10 +3127,9 @@ class RollEaseDesktopApp(tk.Tk):
             dlg.destroy()
             self._refresh_view()
 
-        row = tk.Frame(card, bg=s.surface)
-        row.pack(fill="x", pady=(14, 0))
-        ClassicPillButton(row, text="保存卷信息", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_save).pack(side="left")
-        ClassicPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        ClassicPillButton(foot, text="保存卷信息", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg="#F5F7FA", command=_save).pack(side="right")
+        ClassicPillButton(foot, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg="#F5F7FA", command=dlg.destroy).pack(side="right", padx=(0, 8))
+        self._center_dialog(dlg, min_w=540, min_h=430)
 
     def _match_local_album_dialog(self, phone_rec: dict):
         """从「未同步信息」主动选择一个「未同步相册」（或直接浏览新文件夹）完成匹配，归入「胶卷相册」。"""
@@ -2660,32 +3141,32 @@ class RollEaseDesktopApp(tk.Tk):
             return
 
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"为「{phone_rec['filmName']}」匹配本地照片文件夹")
-        dlg.geometry("540x400")
         dlg.configure(bg=s.bg)
         dlg.transient(self)
         dlg.grab_set()
         apply_windows_glass(dlg)
 
-        outer, card = make_classic_card(dlg, s, padx=14, pady=12)
+        outer, card = make_classic_card(dlg, s, padx=16, pady=14)
         outer.pack(fill="both", expand=True, padx=14, pady=14)
         tk.Label(
             card,
-            text=f"从「未同步相册」中选择与「{phone_rec['filmName']} · {phone_rec['camera']}」对应的本地文件夹（匹配后自动按文件名顺序对应每帧参数，不修改原图 EXIF）：",
-            font=("Microsoft YaHei UI", 9),
+            text=f"从「未同步相册」中选择与「{phone_rec['filmName']} · {phone_rec['camera']}」对应的本地文件夹（匹配后自动按文件名顺序对应每张参数，不修改原图 EXIF）：",
+            font=self._font(9),
             bg=s.surface,
             fg=s.text,
-            wraplength=470,
+            wraplength=self._px(580),
             justify="left",
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w", pady=(0, 10))
 
         cols = ("folder", "shots", "path")
-        tree = ttk.Treeview(card, columns=cols, show="headings", style="RollEase.Treeview", height=9)
-        for cid, cname, cw in [("folder", "文件夹名", 160), ("shots", "张数", 60), ("path", "本地路径", 250)]:
+        tree = ttk.Treeview(card, columns=cols, show="headings", style="RollEase.Treeview", height=10)
+        for cid, cname, cw in [("folder", "文件夹名", 180), ("shots", "张数", 70), ("path", "本地路径", 320)]:
             tree.heading(cid, text=cname)
-            tree.column(cid, width=cw, anchor="center" if cid == "shots" else "w")
+            tree.column(cid, width=self._px(cw), anchor="center" if cid == "shots" else "w")
         for r in local_candidates:
-            tree.insert("", "end", iid=r["syncId"], values=(r["filmName"], r.get("shotCount", 0), r.get("albumRelPath") or ""))
+            tree.insert("", "end", iid=r["syncId"], values=(r["filmName"], self._live_roll_photo_count(r), r.get("albumRelPath") or ""))
         tree.pack(fill="both", expand=True)
 
         def _bind():
@@ -2697,14 +3178,15 @@ class RollEaseDesktopApp(tk.Tk):
             new_sid = self.store.bind_phone_roll_to_local_folder(local_sid, phone_rec["syncId"])
             self.selected_roll_id = new_sid
             dlg.destroy()
-            messagebox.showinfo("匹配成功", "已归入「胶卷相册」并按文件名顺序自动匹配逐帧快门/镜头/笔记/GPS（原图 EXIF 未改动，需手动点击写入）。")
+            messagebox.showinfo("匹配成功", "已归入「胶卷相册」并按文件名顺序自动匹配逐张快门/镜头/笔记/GPS（原图 EXIF 未改动，需手动点击写入）。")
             self._refresh_view()
 
         row = tk.Frame(card, bg=s.surface)
-        row.pack(fill="x", pady=(12, 0))
-        ClassicPillButton(row, text="确认归入胶卷相册", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_bind).pack(side="left")
-        ClassicPillButton(row, text="直接浏览其他文件夹...", variant="blue", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=lambda: (dlg.destroy(), self._link_folder_for_roll(phone_rec))).pack(side="left", padx=8)
-        ClassicPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        row.pack(fill="x", pady=(14, 0))
+        ClassicPillButton(row, text="确认归入胶卷相册", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg=s.surface, command=_bind).pack(side="left")
+        ClassicPillButton(row, text="直接浏览其他文件夹...", variant="silver", height=self._px(32), radius=7, font=self._font(9), parent_bg=s.surface, command=lambda: (dlg.destroy(), self._link_folder_for_roll(phone_rec))).pack(side="left", padx=8)
+        ClassicPillButton(row, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        self._center_dialog(dlg, min_w=660, min_h=460)
 
     def _match_phone_roll_dialog(self, local_rec: dict):
         s = self.skin
@@ -2720,30 +3202,30 @@ class RollEaseDesktopApp(tk.Tk):
             return
 
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"为「{local_rec['filmName']}」匹配手机拍摄信息")
-        dlg.geometry("540x400")
         dlg.configure(bg=s.bg)
         dlg.transient(self)
         dlg.grab_set()
         apply_windows_glass(dlg)
 
-        outer, card = make_classic_card(dlg, s, padx=14, pady=12)
+        outer, card = make_classic_card(dlg, s, padx=16, pady=14)
         outer.pack(fill="both", expand=True, padx=14, pady=14)
         tk.Label(
             card,
-            text=f"选择要绑定到本地文件夹「{local_rec['filmName']}」的手机拍摄记录（将自动同步胶卷名、相机、冲扫店、逐帧笔记与 GPS）：",
-            font=("Microsoft YaHei UI", 9),
+            text=f"选择要绑定到本地文件夹「{local_rec['filmName']}」的手机拍摄记录（将自动同步胶卷名、相机、冲扫店、逐张笔记与 GPS）：",
+            font=self._font(9),
             bg=s.surface,
             fg=s.text,
-            wraplength=470,
+            wraplength=self._px(580),
             justify="left",
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w", pady=(0, 10))
 
         cols = ("film", "cam", "date", "shots")
-        tree = ttk.Treeview(card, columns=cols, show="headings", style="RollEase.Treeview", height=9)
-        for cid, cname, cw in [("film", "胶卷型号", 170), ("cam", "相机", 120), ("date", "装卷日期", 110), ("shots", "张数", 60)]:
+        tree = ttk.Treeview(card, columns=cols, show="headings", style="RollEase.Treeview", height=10)
+        for cid, cname, cw in [("film", "胶卷型号", 200), ("cam", "相机", 150), ("date", "装卷日期", 120), ("shots", "张数", 70)]:
             tree.heading(cid, text=cname)
-            tree.column(cid, width=cw, anchor="center" if cid in ("date", "shots") else "w")
+            tree.column(cid, width=self._px(cw), anchor="center" if cid in ("date", "shots") else "w")
         for r in phone_candidates:
             tree.insert("", "end", iid=r["syncId"], values=(r["filmName"], r["camera"], fmt_date(r.get("loadedDateMillis")), f"{r.get('shotCount', 0)}/{r.get('totalFrames', 36)}"))
         tree.pack(fill="both", expand=True)
@@ -2757,14 +3239,15 @@ class RollEaseDesktopApp(tk.Tk):
             new_sid = self.store.bind_phone_roll_to_local_folder(local_rec["syncId"], phone_sid)
             self.selected_roll_id = new_sid
             dlg.destroy()
-            messagebox.showinfo("匹配成功", "已将手机拍摄信息（相机、胶卷、笔记与帧级 GPS）绑定到该本地照片文件夹！")
+            messagebox.showinfo("匹配成功", "已将手机拍摄信息（相机、胶卷、笔记与逐张 GPS）绑定到该本地照片文件夹！")
             self._refresh_view()
 
         row = tk.Frame(card, bg=s.surface)
-        row.pack(fill="x", pady=(12, 0))
-        ClassicPillButton(row, text="确认绑定到此文件夹", variant="green", height=30, radius=7, font=("Microsoft YaHei UI", 9, "bold"), parent_bg=s.surface, command=_bind).pack(side="left")
-        ClassicPillButton(row, text="去扫码同步新记录", variant="blue", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=lambda: (dlg.destroy(), self._switch_tab("sync"))).pack(side="left", padx=8)
-        ClassicPillButton(row, text="取消", height=30, radius=7, font=("Microsoft YaHei UI", 9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        row.pack(fill="x", pady=(14, 0))
+        ClassicPillButton(row, text="确认绑定到此文件夹", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg=s.surface, command=_bind).pack(side="left")
+        ClassicPillButton(row, text="去扫码同步新记录", variant="silver", height=self._px(32), radius=7, font=self._font(9), parent_bg=s.surface, command=lambda: (dlg.destroy(), self._switch_tab("sync"))).pack(side="left", padx=8)
+        ClassicPillButton(row, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        self._center_dialog(dlg, min_w=660, min_h=460)
 
     def _link_folder_for_roll(self, rec: dict):
         chosen = filedialog.askdirectory(title=f"为「{rec['filmName']}」选择本地冲扫成片文件夹")
@@ -2793,8 +3276,8 @@ class RollEaseDesktopApp(tk.Tk):
         if preview["mismatch"]:
             if preview["max_frame"] > preview["jpg_count"]:
                 messagebox.showwarning(
-                    "帧数不匹配 · 已中止写入",
-                    f"当前目录共有 {preview['jpg_count']} 张 JPG，但记录的最大帧号为 #{preview['max_frame']}（共 {preview['exif_entry_count']} 帧）。\n\n"
+                    "张数不匹配 · 已中止写入",
+                    f"当前目录共有 {preview['jpg_count']} 张 JPG，但记录的最大序号为 #{preview['max_frame']}（共 {preview['exif_entry_count']} 张）。\n\n"
                     "为防止 GPS 坐标与拍摄时间错标到错误照片，系统已拒绝自动写入。",
                 )
                 return
@@ -2802,15 +3285,15 @@ class RollEaseDesktopApp(tk.Tk):
         gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None)
         sample_pairs = preview.get("sample") or []
         sample_txt = "，".join(f"#{fno:02d} → {fname}" for fno, fname in sample_pairs) if sample_pairs else "（无）"
-        partial_hint = f"\n（提示：仅前 {preview['exif_entry_count']} 帧含独立拍摄/GPS 记录，其余照片仅写入卷级相机与胶卷型号）" if allow_partial else ""
+        partial_hint = f"\n（提示：仅前 {preview['exif_entry_count']} 张含独立拍摄/GPS 记录，其余照片仅写入卷级相机与胶卷型号）" if allow_partial else ""
         ok = messagebox.askyesno(
             "写入前预览 · 确认批量写入 EXIF + GPS？",
-            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 帧）\n示例映射：{sample_txt}{partial_hint}\n\n是否继续？",
+            f"目标目录：{album_dir}\n将原子替换写入：{preview['jpg_count']} 张 JPG（含 GPS {gps_cnt} 张）\n示例映射：{sample_txt}{partial_hint}\n\n是否继续？",
         )
         if not ok:
             return
         written, gps_written, skipped, failed = write_roll_exif(album_dir, rec, frame_exif, allow_mismatch=allow_partial)
-        messagebox.showinfo("EXIF / GPS 写入完成", f"成功写入 {written} 张 JPG（含 GPS {gps_written} 帧），跳过 {skipped} 张，失败 {failed} 张。")
+        messagebox.showinfo("EXIF / GPS 写入完成", f"成功写入 {written} 张 JPG（含 GPS {gps_written} 张），跳过 {skipped} 张，失败 {failed} 张。")
 
     def _import_csv_for_roll(self, rec: dict):
         p = filedialog.askopenfilename(title="选择手机端导出的 ExifTool CSV 文件", filetypes=[("CSV 文件", "*.csv")])
@@ -2818,12 +3301,12 @@ class RollEaseDesktopApp(tk.Tk):
             return
         rid = self._record_remote_id(rec)
         if rid is None:
-            messagebox.showwarning("无法导入", "该卷缺少有效的记录编号，无法绑定帧级 EXIF。")
+            messagebox.showwarning("无法导入", "该卷缺少有效的记录编号，无法绑定逐张 EXIF。")
             return
         try:
             entries = import_exif_csv_for_record(Path(p), rid)
             count = self.store.upsert_frame_exif_entries(entries)
-            messagebox.showinfo("导入成功", f"已为本卷导入 {count} 帧 EXIF / GPS 元数据。")
+            messagebox.showinfo("导入成功", f"已为本卷导入 {count} 张 EXIF / GPS 元数据。")
             self._refresh_view()
         except Exception as e:
             messagebox.showerror("导入失败", str(e))
@@ -2831,7 +3314,7 @@ class RollEaseDesktopApp(tk.Tk):
     def _export_gpx_for_roll(self, rec: dict, frame_exif: list[dict]):
         gps_cnt = sum(1 for e in frame_exif if e.get("latitude") is not None)
         if gps_cnt == 0:
-            messagebox.showinfo("暂无 GPS 坐标", "本卷暂无帧级 GPS 坐标，请先扫码同步、导入 GPX 或手动设置 GPS。")
+            messagebox.showinfo("暂无 GPS 坐标", "本卷暂无逐张 GPS 坐标，请先扫码同步、导入 GPX 或手动设置 GPS。")
             return
         p = filedialog.asksaveasfilename(title="导出 Lightroom GPX 轨迹", defaultextension=".gpx", initialfile=f"RollEase_{rec['filmName'].replace(' ', '_')}.gpx", filetypes=[("GPX 轨迹文件", "*.gpx")])
         if not p:
@@ -2853,7 +3336,7 @@ class RollEaseDesktopApp(tk.Tk):
         try:
             entries = import_gpx_for_record(Path(p), rid, total_frames=int(rec.get("totalFrames") or 36), camera=str(rec.get("camera") or ""))
             count = self.store.upsert_frame_exif_entries(entries)
-            messagebox.showinfo("导入成功", f"已从 GPX 为「{rec['filmName']}」导入 {count} 帧 GPS 坐标！")
+            messagebox.showinfo("导入成功", f"已从 GPX 为「{rec['filmName']}」导入 {count} 张 GPS 坐标！")
             self._refresh_view()
         except Exception as e:
             messagebox.showerror("GPX 导入失败", str(e))
@@ -2862,26 +3345,27 @@ class RollEaseDesktopApp(tk.Tk):
         s = self.skin
         rid = self._record_remote_id(rec)
         if rid is None:
-            messagebox.showwarning("无法编辑", "该卷缺少有效的记录编号，无法保存单帧 GPS。")
+            messagebox.showwarning("无法编辑", "该卷缺少有效的记录编号，无法保存单张 GPS。")
             return
         dlg = tk.Toplevel(self)
-        dlg.title(f"编辑第 #{frame_no:02d} 帧 GPS — {rec['filmName']}")
-        dlg.geometry("460x260")
-        dlg.configure(bg=s.bg)
+        dlg.withdraw()
+        dlg.title(f"编辑第 #{frame_no:02d} 张 GPS — {rec['filmName']}")
         dlg.transient(self)
-        dlg.grab_set()
         apply_windows_glass(dlg)
 
-        card_outer, card = make_classic_card(dlg, s, padx=16, pady=14)
-        card_outer.pack(fill="both", expand=True, padx=14, pady=14)
-        tk.Label(card, text=f"第 #{frame_no:02d} 帧 GPS 坐标（支持直接粘贴经纬度或 Google 地图链接）", font=("Microsoft YaHei UI", 9, "bold"), bg=s.surface, fg=s.text, wraplength=390, justify="left").pack(anchor="w")
+        card, foot = self._build_dialog_chrome(
+            dlg,
+            title=f"编辑第 #{frame_no:02d} 张 GPS — {rec['filmName']}",
+            subtitle="支持直接粘贴经纬度坐标或 Google 地图链接",
+            icon_name="gps",
+        )
 
         init_val = f"{float(fmeta['latitude']):.6f}, {float(fmeta['longitude']):.6f}" if (fmeta and fmeta.get("latitude") is not None and fmeta.get("longitude") is not None) else ""
         coord_var = tk.StringVar(value=init_val)
-        ent = tk.Entry(card, textvariable=coord_var, font=("Consolas", 11), bg=s.surface_alt, fg=s.text)
-        ent.pack(fill="x", pady=(10, 4), ipady=5)
+        box, ent = self._make_styled_entry(card, textvariable=coord_var, font=("Consolas", self._pt(11)))
+        box.pack(fill="x", pady=(4, 6))
         ent.focus_set()
-        tk.Label(card, text="示例：35.6762, 139.6503  或  https://maps.google.com/@35.6762,139.6503,16z", font=("Microsoft YaHei UI", 8), bg=s.surface, fg=s.muted).pack(anchor="w")
+        tk.Label(card, text="示例：35.6762, 139.6503  或  https://maps.google.com/@35.6762,139.6503,16z", font=self._font(8), bg="#FFFFFF", fg="#6D7785", wraplength=self._px(500), justify="left").pack(anchor="w")
 
         def _do_save():
             try:
@@ -2902,44 +3386,45 @@ class RollEaseDesktopApp(tk.Tk):
                 on_saved()
             self._refresh_view()
 
-        btn_row = tk.Frame(card, bg=s.surface)
-        btn_row.pack(fill="x", pady=(16, 0))
-        ClassicPillButton(btn_row, text="保存 GPS", variant="green", height=28, radius=7, parent_bg=s.surface, command=_do_save).pack(side="left")
-        ClassicPillButton(btn_row, text="清除本帧 GPS", height=28, radius=7, parent_bg=s.surface, command=_do_clear).pack(side="left", padx=8)
-        ClassicPillButton(btn_row, text="取消", height=28, radius=7, parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        ClassicPillButton(foot, text="清除本张 GPS", height=self._px(32), radius=7, font=self._font(9), parent_bg="#F5F7FA", command=_do_clear).pack(side="left")
+        ClassicPillButton(foot, text="保存 GPS", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg="#F5F7FA", command=_do_save).pack(side="right")
+        ClassicPillButton(foot, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg="#F5F7FA", command=dlg.destroy).pack(side="right", padx=(0, 8))
+        self._center_dialog(dlg, min_w=560, min_h=280)
 
     def _batch_set_gps_dialog(self, rec: dict):
-        s = self.skin
         rid = self._record_remote_id(rec)
         if rid is None:
             messagebox.showwarning("无法设置", "该卷缺少有效的记录编号，无法批量写入 GPS。")
             return
         total = int(rec.get("totalFrames") or 36)
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"批量设置 GPS — {rec['filmName']}")
-        dlg.geometry("480x290")
-        dlg.configure(bg=s.bg)
         dlg.transient(self)
-        dlg.grab_set()
         apply_windows_glass(dlg)
 
-        card_outer, card = make_classic_card(dlg, s, padx=16, pady=14)
-        card_outer.pack(fill="both", expand=True, padx=14, pady=14)
-        tk.Label(card, text="为整卷或指定帧区间批量写入 GPS 坐标", font=("Microsoft YaHei UI", 10, "bold"), bg=s.surface, fg=s.text).pack(anchor="w")
+        card, foot = self._build_dialog_chrome(
+            dlg,
+            title=f"批量设置 GPS — {rec['filmName']}",
+            subtitle="为整卷或指定区间快速写入统一 GPS 坐标",
+            icon_name="gps",
+        )
 
-        range_row = tk.Frame(card, bg=s.surface)
-        range_row.pack(fill="x", pady=(10, 6))
-        tk.Label(range_row, text="起始帧 #", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left")
+        range_row = tk.Frame(card, bg="#FFFFFF")
+        range_row.pack(fill="x", pady=(0, 12))
+        tk.Label(range_row, text="起始张 #", font=self._font(9, "bold"), bg="#FFFFFF", fg="#475362").pack(side="left")
         start_var = tk.StringVar(value="1")
-        tk.Entry(range_row, textvariable=start_var, width=6, font=("Consolas", 10), bg=s.surface_alt, fg=s.text).pack(side="left", padx=(4, 14))
-        tk.Label(range_row, text="结束帧 #", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(side="left")
+        b_s, _ = self._make_styled_entry(range_row, textvariable=start_var, font=("Consolas", self._pt(10)), width=6)
+        b_s.pack(side="left", padx=(6, 18))
+        tk.Label(range_row, text="结束张 #", font=self._font(9, "bold"), bg="#FFFFFF", fg="#475362").pack(side="left")
         end_var = tk.StringVar(value=str(total))
-        tk.Entry(range_row, textvariable=end_var, width=6, font=("Consolas", 10), bg=s.surface_alt, fg=s.text).pack(side="left", padx=4)
+        b_e, _ = self._make_styled_entry(range_row, textvariable=end_var, font=("Consolas", self._pt(10)), width=6)
+        b_e.pack(side="left", padx=6)
 
-        tk.Label(card, text="GPS 坐标（纬度, 经度 或粘贴地图链接）：", font=("Microsoft YaHei UI", 9), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(6, 4))
+        tk.Label(card, text="GPS 坐标（纬度, 经度 或粘贴地图链接）：", font=self._font(9, "bold"), bg="#FFFFFF", fg="#475362").pack(anchor="w", pady=(2, 4))
         coord_var = tk.StringVar(value="")
-        ent = tk.Entry(card, textvariable=coord_var, font=("Consolas", 11), bg=s.surface_alt, fg=s.text)
-        ent.pack(fill="x", ipady=5)
+        b_c, ent = self._make_styled_entry(card, textvariable=coord_var, font=("Consolas", self._pt(11)))
+        b_c.pack(fill="x")
         ent.focus_set()
 
         def _apply():
@@ -2952,13 +3437,12 @@ class RollEaseDesktopApp(tk.Tk):
                 return
             n = self.store.batch_set_roll_gps(int(rid), f1, f2, lat, lon, camera=str(rec.get("camera") or ""))
             dlg.destroy()
-            messagebox.showinfo("批量写入完成", f"已为 #{f1:02d}~#{f2:02d}（共 {n} 帧）设置 GPS：\n{lat:.6f}, {lon:.6f}")
+            messagebox.showinfo("批量写入完成", f"已为 #{f1:02d}~#{f2:02d}（共 {n} 张）设置 GPS：\n{lat:.6f}, {lon:.6f}")
             self._refresh_view()
 
-        btn_row = tk.Frame(card, bg=s.surface)
-        btn_row.pack(fill="x", pady=(18, 0))
-        ClassicPillButton(btn_row, text="批量应用 GPS", variant="green", height=28, radius=7, parent_bg=s.surface, command=_apply).pack(side="left")
-        ClassicPillButton(btn_row, text="取消", height=28, radius=7, parent_bg=s.surface, command=dlg.destroy).pack(side="right")
+        ClassicPillButton(foot, text="批量应用 GPS", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg="#F5F7FA", command=_apply).pack(side="right")
+        ClassicPillButton(foot, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg="#F5F7FA", command=dlg.destroy).pack(side="right", padx=(0, 8))
+        self._center_dialog(dlg, min_w=560, min_h=340)
 
     def _render_darkroom_tab(self):
         """翻拍底片冲扫暗房（借鉴 NegRGB 专业暗房工作台：中央大画布 + 下方图标条 + 底部整卷胶片带 + 右侧直方图/吸管/密度空间工具栏）。"""
@@ -2976,23 +3460,6 @@ class RollEaseDesktopApp(tk.Tk):
         album_dir = self.store.resolve_album_dir(rec.get("albumRelPath")) if rec else None
         photos = list_roll_photos(album_dir) if album_dir else []
         rid = int(rec["remoteId"]) if rec else 0
-
-        # 恢复本卷上次暗房参数（若存在且当前为首次进入该卷）
-        if rid and getattr(self, "_darkroom_loaded_rid", None) != rid:
-            saved_raw = self.store.get_setting(f"darkroom_roll_{rid}", "")
-            if saved_raw:
-                try:
-                    self._darkroom_params = DarkroomParams.from_dict(json.loads(saved_raw))
-                except Exception:
-                    pass
-            self._darkroom_loaded_rid = rid
-
-        def _persist_roll_params():
-            if rid:
-                try:
-                    self.store.set_setting(f"darkroom_roll_{rid}", json.dumps(self._darkroom_params.to_dict(), ensure_ascii=False))
-                except Exception:
-                    pass
 
         # 确定当前待冲洗的底片路径
         if self._darkroom_custom_path and self._darkroom_custom_path.exists():
@@ -3012,6 +3479,73 @@ class RollEaseDesktopApp(tk.Tk):
                 if p.resolve() == cur_path.resolve():
                     cur_idx = i
                     break
+
+        # ---- 单张独立暗房参数存储（绝不把 A 照片的吸管/裁切/旋转/调色串到 B 照片！）----
+        if not hasattr(self, "_darkroom_manual_modes"):
+            self._darkroom_manual_modes: dict[str, str] = {}
+
+        def _detect_mode_cached(p_obj: Path) -> str:
+            """带 (路径, mtime) 缓存的底片类型检测，避免重复切图时反复 I/O。"""
+            cache_map = getattr(self, "_darkroom_auto_modes", None)
+            if cache_map is None:
+                cache_map = {}
+                self._darkroom_auto_modes = cache_map
+            try:
+                mk = (str(p_obj.resolve()).lower(), int(p_obj.stat().st_mtime_ns))
+            except Exception:
+                return detect_scan_film_mode_from_path(p_obj)
+            if mk in cache_map:
+                return cache_map[mk]
+            m_val = detect_scan_film_mode_from_path(p_obj)
+            cache_map[mk] = m_val
+            return m_val
+
+        def _photo_param_key(p_obj: Path) -> str:
+            try:
+                norm_s = str(p_obj.resolve()).lower()
+            except Exception:
+                norm_s = str(p_obj).lower()
+            return "darkroom_photo_" + hashlib.sha1(norm_s.encode("utf-8")).hexdigest()[:16]
+
+        def _load_photo_params(p_obj: Path | None) -> DarkroomParams:
+            if p_obj is None or not p_obj.exists():
+                return DarkroomParams()
+            pk = _photo_param_key(p_obj)
+            saved_raw = self.store.get_setting(pk, "")
+            if saved_raw:
+                try:
+                    return DarkroomParams.from_dict(json.loads(saved_raw))
+                except Exception:
+                    pass
+            p_new = DarkroomParams()
+            try:
+                p_key = str(p_obj.resolve()).lower()
+            except Exception:
+                p_key = str(p_obj).lower()
+            if p_key in self._darkroom_manual_modes:
+                p_new.film_mode = self._darkroom_manual_modes[p_key]
+            else:
+                p_new.film_mode = _detect_mode_cached(p_obj)
+            return p_new
+
+        def _persist_roll_params(force: bool = False):
+            """仅将当前参数持久化到「当前这一张照片」独立键；默认未改动时不写脏数据。"""
+            p_now_s = cur_path_ref[0] if "cur_path_ref" in locals() else cur_path
+            if p_now_s is None or not p_now_s.exists():
+                return
+            pk = _photo_param_key(p_now_s)
+            cur_d = self._darkroom_params.to_dict()
+            def_d = DarkroomParams(film_mode=cur_d.get("film_mode", "color_neg")).to_dict()
+            has_existing = bool(self.store.get_setting(pk, ""))
+            if not force and not has_existing and cur_d == def_d:
+                return
+            try:
+                self.store.set_setting(pk, json.dumps(cur_d, ensure_ascii=False))
+            except Exception:
+                pass
+
+        # 进入暗房时仅加载当前这张照片自己的独立参数（绝不继承旧整卷脏参数）
+        self._darkroom_params = _load_photo_params(cur_path)
 
         # 统一采用经典银白拟物风格（与全软件风格一致，不搞割裂黑底）
         dk_bg = s.bg
@@ -3313,11 +3847,19 @@ class RollEaseDesktopApp(tk.Tk):
                     # 后台异步解码大尺寸相机 RAW（80MP ORF / 100MP FFF），彻底消除主线程卡死
                     load_token[0] += 1
                     my_tok = load_token[0]
-                    zoom_cv.set_image(None, error_text=f"正在后台解码高清 RAW：{p_now.name} ...")
+                    # 仅当画布当前为空时显示提示文字；已有画面时保留旧画面直到解码完成无痛替换，彻底消除闪烁！
+                    if zoom_cv._pil is None:
+                        zoom_cv.set_image(None, error_text=f"正在后台解码高清 RAW：{p_now.name} ...")
+                    else:
+                        try:
+                            cur_t = _fmt_darkroom_title(p_now, (cur_idx_ref[0] + 1) if (photos and self._darkroom_custom_path is None) else None)
+                            title_lbl.config(text=f"{cur_t} · 正在解码 RAW...")
+                        except Exception:
+                            pass
 
                     def _bg_load_raw():
                         try:
-                            im_loaded = load_scan_image(p_now, max_side=1200, raw_negative_space=need_raw_neg)
+                            im_loaded = load_scan_image(p_now, max_side=1600, raw_negative_space=need_raw_neg)
                             lin_f2 = im_loaded.info.get("linear_f32")
                             roi2 = (
                                 detect_inner_frame_box(lin_f2) if isinstance(lin_f2, np.ndarray)
@@ -3334,13 +3876,18 @@ class RollEaseDesktopApp(tk.Tk):
                             if not zoom_cv.winfo_exists() or load_token[0] != my_tok:
                                 return
                             self._darkroom_scan_cache[ck] = im_loaded
-                            while len(self._darkroom_scan_cache) > 6:
+                            while len(self._darkroom_scan_cache) > 8:
                                 self._darkroom_scan_cache.popitem(last=False)
                             base_pil_cache[0] = im_loaded
                             auto_roi_cache[0] = roi2
-                            if self._darkroom_params.analysis_box is None and self._darkroom_params.film_mode == "color_neg":
+                            try:
+                                title_lbl.config(text=_fmt_darkroom_title(p_now, (cur_idx_ref[0] + 1) if (photos and self._darkroom_custom_path is None) else None))
+                            except Exception:
+                                pass
+                            if self._darkroom_params.analysis_box is None and self._darkroom_params.film_mode == "color_neg" and self._darkroom_params.base_rgb is None and self._darkroom_params.neutral_rgb is None:
                                 pick_hint_var.set("已自动识别曝光画幅（无需手动框选）")
                             _apply_loaded_source(im_loaded, reset_view=reset_view, fast=False)
+                            _prefetch_darkroom_neighbors(cur_idx_ref[0])
 
                         self._post_ui(_on_loaded)
 
@@ -3348,20 +3895,68 @@ class RollEaseDesktopApp(tk.Tk):
                     return
                 else:
                     try:
-                        im_loaded = load_scan_image(p_now, max_side=1200, raw_negative_space=need_raw_neg)
+                        im_loaded = load_scan_image(p_now, max_side=1600, raw_negative_space=need_raw_neg)
                         roi2 = detect_inner_frame_box(np.asarray(im_loaded.convert("RGB"), dtype=np.float32) / 255.0)
                         im_loaded.info["_auto_roi"] = roi2
                         self._darkroom_scan_cache[ck] = im_loaded
-                        while len(self._darkroom_scan_cache) > 6:
+                        while len(self._darkroom_scan_cache) > 8:
                             self._darkroom_scan_cache.popitem(last=False)
                         base_pil_cache[0] = im_loaded
                         auto_roi_cache[0] = roi2
-                        if self._darkroom_params.analysis_box is None and self._darkroom_params.film_mode == "color_neg":
+                        if self._darkroom_params.analysis_box is None and self._darkroom_params.film_mode == "color_neg" and self._darkroom_params.base_rgb is None and self._darkroom_params.neutral_rgb is None:
                             pick_hint_var.set("已自动识别曝光画幅（无需手动框选）")
                     except Exception as exc:
                         zoom_cv.set_image(None, error_text=f"读取失败：{exc}")
                         return
             _apply_loaded_source(base_pil_cache[0], reset_view=reset_view, fast=fast)
+            if not fast:
+                _prefetch_darkroom_neighbors(cur_idx_ref[0])
+
+        def _prefetch_darkroom_neighbors(center_idx: int):
+            """后台预解码相邻 1 张照片（含 RAW），连续切图时瞬出零闪烁。"""
+            if not photos or self._darkroom_custom_path is not None:
+                return
+            targets = []
+            for d in (1, -1):
+                ni = center_idx + d
+                if 0 <= ni < len(photos):
+                    np_obj = photos[ni]
+                    try:
+                        n_key = str(np_obj.resolve()).lower()
+                        n_mode = self._darkroom_manual_modes.get(n_key) or _detect_mode_cached(np_obj)
+                        n_raw_neg = (n_mode != "positive") and (np_obj.suffix.lower() in RAW_EXTS)
+                        n_ck = (n_key, int(np_obj.stat().st_mtime_ns), n_raw_neg)
+                        if n_ck not in self._darkroom_scan_cache:
+                            targets.append((np_obj, n_ck, n_raw_neg))
+                    except Exception:
+                        pass
+            if not targets:
+                return
+
+            def _bg_prefetch():
+                for np_obj, n_ck, n_raw_neg in targets:
+                    try:
+                        im_p = load_scan_image(np_obj, max_side=1600, raw_negative_space=n_raw_neg)
+                        lin_p = im_p.info.get("linear_f32")
+                        roi_p = (
+                            detect_inner_frame_box(lin_p) if isinstance(lin_p, np.ndarray)
+                            else detect_inner_frame_box(np.asarray(im_p.convert("RGB"), dtype=np.float32) / 255.0)
+                        )
+                        im_p.info["_auto_roi"] = roi_p
+                        make_fast_proxy_image(im_p, max_side=480)
+                        def _put(ck_put=n_ck, im_put=im_p):
+                            self._darkroom_scan_cache[ck_put] = im_put
+                            while len(self._darkroom_scan_cache) > 8:
+                                self._darkroom_scan_cache.popitem(last=False)
+                        self._post_ui(_put)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_bg_prefetch, daemon=True).start()
+
+        mode_seg_bar_ref: list[ClassicSegmentedBar | None] = [None]
+        sync_ui_hook: list[Callable[[], None] | None] = [None]
+        refresh_eyedropper_hook: list[Callable[[], None] | None] = [None]
 
         def _schedule_preview():
             """拖动中只用 480px 快速代理刷新；不再自动排 220ms 精修（以前会与 release 的精修互相打架 → 闪）。"""
@@ -3376,11 +3971,30 @@ class RollEaseDesktopApp(tk.Tk):
             if not photos:
                 return
             nxt = max(0, min(len(photos) - 1, nxt))
+            if nxt == cur_idx_ref[0] and self._darkroom_custom_path is None:
+                return
+            # 切换前先保存当前照片的独立参数（仅当被修改过），绝不影响其他照片
+            _persist_roll_params()
+            if pick_mode[0] is not None:
+                pick_mode[0] = None
+                zoom_cv.set_cursor_override(None)
+                if refresh_eyedropper_hook[0] is not None:
+                    refresh_eyedropper_hook[0]()
+            if crop_editing[0]:
+                crop_editing[0] = False
+                try:
+                    zoom_cv.delete("crop_ui")
+                except Exception:
+                    pass
             self._darkroom_custom_path = None
             cur_idx_ref[0] = nxt
             cur_path_ref[0] = photos[nxt]
             self.selected_frame_no = nxt + 1
             self.selected_photo_path = photos[nxt]
+            # 加载目标照片自己独立保存的参数（未调过则是干净默认 + 自动识别彩负/黑白负/正片）
+            self._darkroom_params = _load_photo_params(photos[nxt])
+            if sync_ui_hook[0] is not None:
+                sync_ui_hook[0]()
             base_pil_cache[0] = None
             title_lbl.config(text=_fmt_darkroom_title(photos[nxt], nxt + 1))
             for idx_f, frm in enumerate(filmstrip_frames):
@@ -3801,18 +4415,37 @@ class RollEaseDesktopApp(tk.Tk):
         _rebuild_compare_btns()
 
         # ---- 右侧模块 1：拟物分段模式切换 + 拟物风格预设胶囊选择器 ----
-        ClassicSegmentedBar(
+        def _set_manual_film_mode(mode_val: str):
+            p_now_m = cur_path_ref[0]
+            if p_now_m is not None:
+                try:
+                    self._darkroom_manual_modes[str(p_now_m.resolve()).lower()] = mode_val
+                except Exception:
+                    pass
+            if self._darkroom_params.film_mode == mode_val:
+                return
+            self._darkroom_params.film_mode = mode_val
+            if mode_seg_bar_ref[0] is not None and mode_seg_bar_ref[0].winfo_exists():
+                mode_seg_bar_ref[0].set_active_key(mode_val)
+            if mode_val != "color_neg":
+                pick_hint_var.set("")
+            base_pil_cache[0] = None
+            _render_preview(reset_view=False)
+
+        mode_seg_bar = ClassicSegmentedBar(
             ctrl_inner,
             items=[
-                ("color_neg", "彩色负片", None, self._darkroom_params.film_mode == "color_neg", lambda: (setattr(self._darkroom_params, "film_mode", "color_neg"), self._render_darkroom_tab())),
-                ("bw_neg", "黑白负片", None, self._darkroom_params.film_mode == "bw_neg", lambda: (setattr(self._darkroom_params, "film_mode", "bw_neg"), self._render_darkroom_tab())),
-                ("positive", "正片/常规", None, self._darkroom_params.film_mode == "positive", lambda: (setattr(self._darkroom_params, "film_mode", "positive"), self._render_darkroom_tab())),
+                ("color_neg", "彩色负片", None, self._darkroom_params.film_mode == "color_neg", lambda: _set_manual_film_mode("color_neg")),
+                ("bw_neg", "黑白负片", None, self._darkroom_params.film_mode == "bw_neg", lambda: _set_manual_film_mode("bw_neg")),
+                ("positive", "正片/常规", None, self._darkroom_params.film_mode == "positive", lambda: _set_manual_film_mode("positive")),
             ],
             height=self._px(27),
             radius=5,
             font=self._font(8),
             parent_bg=dk_panel,
-        ).pack(fill="x", pady=(0, 6))
+        )
+        mode_seg_bar.pack(fill="x", pady=(0, 6))
+        mode_seg_bar_ref[0] = mode_seg_bar
 
         presets_file = DB_PATH.parent / "darkroom_custom_presets.json"
         preset_bar = tk.Frame(ctrl_inner, bg=dk_panel)
@@ -3832,13 +4465,25 @@ class RollEaseDesktopApp(tk.Tk):
                 if plbl == chosen:
                     for k_p, v_p in cfg.items():
                         setattr(self._darkroom_params, k_p, v_p)
-                    self._render_darkroom_tab()
+                    if sync_ui_hook[0] is not None:
+                        sync_ui_hook[0]()
+                    _persist_roll_params(force=True)
+                    _render_preview(False)
                     return
             c_all = load_custom_presets(presets_file)
             cname = chosen[2:] if chosen.startswith("★ ") else chosen
             if cname in c_all:
-                self._darkroom_params = DarkroomParams.from_dict(c_all[cname])
-                self._render_darkroom_tab()
+                p_new = DarkroomParams.from_dict(c_all[cname])
+                p_new.crop_box = self._darkroom_params.crop_box
+                p_new.crop_aspect = self._darkroom_params.crop_aspect
+                p_new.rotate_deg = self._darkroom_params.rotate_deg
+                p_new.flip_h = self._darkroom_params.flip_h
+                p_new.flip_v = self._darkroom_params.flip_v
+                self._darkroom_params = p_new
+                if sync_ui_hook[0] is not None:
+                    sync_ui_hook[0]()
+                _persist_roll_params(force=True)
+                _render_preview(False)
 
         def _save_preset_quick():
             from tkinter import simpledialog
@@ -3874,22 +4519,36 @@ class RollEaseDesktopApp(tk.Tk):
             height=self._px(24), radius=5, font=self._font(8), parent_bg=dk_panel, command=_save_preset_quick,
         ).pack(side="right", padx=(4, 0))
 
-        # ---- 右侧吸管点击采样 & 框选中间画面逻辑（PS 精准细十字光标 crosshair）----
-        eyedropper_slots: dict[str, tuple[tk.Frame, str, Callable[[], None]]] = {}
-        pick_hint_var = tk.StringVar(value="")
+        # ---- 右侧吸管点击采样 & 框选中间画面逻辑（PS 45° 吸管图标 + 原生吸管光标）----
+        eyedropper_slots: dict[str, tuple[tk.Frame, str, Callable[[], None], bool]] = {}
+        _init_hint = ""
+        if self._darkroom_params.neutral_rgb is not None or self._darkroom_params.base_rgb is not None:
+            _parts_h = []
+            if self._darkroom_params.base_rgb is not None:
+                _b = self._darkroom_params.base_rgb
+                _parts_h.append(f"片基({int(_b[0])},{int(_b[1])},{int(_b[2])})")
+            if self._darkroom_params.neutral_rgb is not None:
+                _n = self._darkroom_params.neutral_rgb
+                _parts_h.append(f"灰点({int(_n[0])},{int(_n[1])},{int(_n[2])})")
+            _init_hint = f"已锁定手动吸管：{' / '.join(_parts_h)}（点「重置」恢复自动）"
+        pick_hint_var = tk.StringVar(value=_init_hint)
         box_drag_start: list[tuple[int, int] | None] = [None]
         box_rect_id: list[int | None] = [None]
 
         def _refresh_eyedropper_pills():
-            for k_m, (slot_f, lbl_t, cb_fn) in eyedropper_slots.items():
+            for k_m, (slot_f, lbl_t, cb_fn, use_ed_icon) in eyedropper_slots.items():
                 if not slot_f.winfo_exists():
                     continue
                 for w in slot_f.winfo_children():
                     w.destroy()
+                is_act = (pick_mode[0] == k_m)
+                ic_ed = make_eyedropper_icon(self._px(14), active=is_act) if use_ed_icon else None
                 ClassicPillButton(
-                    slot_f, text=lbl_t, variant="blue" if pick_mode[0] == k_m else "silver",
+                    slot_f, text=lbl_t, icon=ic_ed, variant="blue" if is_act else "silver",
                     height=self._px(22), radius=5, font=self._font(8), parent_bg=dk_panel, command=cb_fn,
                 ).pack()
+
+        refresh_eyedropper_hook[0] = _refresh_eyedropper_pills
 
         def _canvas_to_img_xy(ex: int, ey: int) -> tuple[float, float]:
             vw, vh = max(1, zoom_cv.winfo_width()), max(1, zoom_cv.winfo_height())
@@ -3905,24 +4564,35 @@ class RollEaseDesktopApp(tk.Tk):
                 compare_orig[0] = True
                 split_compare[0] = False
                 _rebuild_compare_btns()
-                zoom_cv.config(cursor="crosshair")
-                pick_hint_var.set("十字吸管已激活：点击底片原图中的片基/暗场区域")
+                zoom_cv.set_cursor_override(get_eyedropper_cursor_spec())
+                pick_hint_var.set("吸管已激活：点击底片原图中的片基/暗场区域")
                 _render_preview(False)
             elif pick_mode[0] == "neutral":
                 compare_orig[0] = False
                 _rebuild_compare_btns()
-                zoom_cv.config(cursor="crosshair")
+                zoom_cv.set_cursor_override(get_eyedropper_cursor_spec())
                 pick_hint_var.set("白平衡吸管已激活：点击画面中的中性灰/白墙区域")
                 _render_preview(False)
             elif pick_mode[0] == "frame_box":
                 compare_orig[0] = False
                 _rebuild_compare_btns()
-                zoom_cv.config(cursor="crosshair")
+                zoom_cv.set_cursor_override("crosshair")
                 pick_hint_var.set("手动重框已激活：在左侧画布拖拽框选中间照片")
                 _render_preview(False)
             else:
-                zoom_cv.config(cursor="hand2")
+                zoom_cv.set_cursor_override(None)
                 pick_hint_var.set("")
+
+        def _on_canvas_right_cancel(_event):
+            if pick_mode[0] is not None:
+                pick_mode[0] = None
+                compare_orig[0] = False
+                _rebuild_compare_btns()
+                zoom_cv.set_cursor_override(None)
+                _refresh_eyedropper_pills()
+                pick_hint_var.set("")
+                _render_preview(False)
+                return "break"
 
         def _on_canvas_click_sample(event):
             if pick_mode[0] is None or base_pil_cache[0] is None:
@@ -3945,7 +4615,7 @@ class RollEaseDesktopApp(tk.Tk):
                 self._darkroom_params.neutral_rgb = rgb
                 pick_hint_var.set(f"已吸取白平衡 ({int(rgb[0])},{int(rgb[1])},{int(rgb[2])})")
             pick_mode[0] = None
-            zoom_cv.config(cursor="hand2")
+            zoom_cv.set_cursor_override(None)
             _refresh_eyedropper_pills()
             _render_preview(False)
 
@@ -3977,13 +4647,14 @@ class RollEaseDesktopApp(tk.Tk):
                 self._darkroom_params.analysis_box = (round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4))
                 pick_hint_var.set("已手动更新画幅统计区")
             pick_mode[0] = None
-            zoom_cv.config(cursor="hand2")
+            zoom_cv.set_cursor_override(None)
             _refresh_eyedropper_pills()
             _render_preview(False)
 
         zoom_cv.bind("<Button-1>", _on_canvas_click_sample, add="+")
         zoom_cv.bind("<B1-Motion>", _on_canvas_drag_box, add="+")
         zoom_cv.bind("<ButtonRelease-1>", _on_canvas_release_box, add="+")
+        zoom_cv.bind("<Button-3>", _on_canvas_right_cancel, add="+")
 
         tk.Label(ctrl_inner, textvariable=pick_hint_var, font=self._font(7), bg=dk_panel, fg="#B45309", anchor="w").pack(fill="x", pady=(0, 2))
 
@@ -3999,7 +4670,7 @@ class RollEaseDesktopApp(tk.Tk):
             if eyedropper_key is not None:
                 eslot = tk.Frame(hdr, bg=dk_panel)
                 eslot.pack(side="right")
-                eyedropper_slots[eyedropper_key] = (eslot, f"⌖ {eyedropper_tip}", lambda ek=eyedropper_key: _set_pick_mode(ek))
+                eyedropper_slots[eyedropper_key] = (eslot, eyedropper_tip, lambda ek=eyedropper_key: _set_pick_mode(ek), True)
                 _refresh_eyedropper_pills()
             tk.Label(hdr, text=title_txt, font=self._font(8, "bold"), bg=dk_panel, fg="#634B45", anchor="w").pack(side="left", fill="x", expand=True)
 
@@ -4049,7 +4720,7 @@ class RollEaseDesktopApp(tk.Tk):
         frame_row.pack(fill="x", pady=(0, 4))
         fb_slot = tk.Frame(frame_row, bg=dk_panel)
         fb_slot.pack(side="left")
-        eyedropper_slots["frame_box"] = (fb_slot, "▣ 手动重框", lambda: _set_pick_mode("frame_box"))
+        eyedropper_slots["frame_box"] = (fb_slot, "▣ 手动重框", lambda: _set_pick_mode("frame_box"), False)
         _refresh_eyedropper_pills()
 
         keep_sp_var = tk.BooleanVar(value=bool(self._darkroom_params.keep_sprockets))
@@ -4111,21 +4782,78 @@ class RollEaseDesktopApp(tk.Tk):
         ).pack(anchor="w", pady=(6, 6))
 
         # ---- 右侧底栏固定 4 键（拟物胶囊按钮：预设 / 拷贝设置 / 粘贴设置 / 复位）----
+        def _sync_all_ui_from_params():
+            """切图 / 粘贴 / 复位时原地同步全部暗房控件，零重建零闪烁。"""
+            if mode_seg_bar_ref[0] is not None and mode_seg_bar_ref[0].winfo_exists():
+                mode_seg_bar_ref[0].set_active_key(self._darkroom_params.film_mode)
+            for attr_k, (sc_w, vl, fm) in slider_widgets.items():
+                try:
+                    v_now = float(getattr(self._darkroom_params, attr_k))
+                    sc_w.set_value(v_now)
+                    vl.config(text=fm.format(v_now))
+                except Exception:
+                    pass
+            try:
+                keep_sp_var.set(bool(self._darkroom_params.keep_sprockets))
+                auto_lvl_var.set(bool(self._darkroom_params.auto_levels))
+            except Exception:
+                pass
+            try:
+                _rebuild_crop_btns()
+            except Exception:
+                pass
+            if self._darkroom_params.neutral_rgb is not None or self._darkroom_params.base_rgb is not None:
+                _ps = []
+                if self._darkroom_params.base_rgb is not None:
+                    _b = self._darkroom_params.base_rgb
+                    _ps.append(f"片基({int(_b[0])},{int(_b[1])},{int(_b[2])})")
+                if self._darkroom_params.neutral_rgb is not None:
+                    _n = self._darkroom_params.neutral_rgb
+                    _ps.append(f"灰点({int(_n[0])},{int(_n[1])},{int(_n[2])})")
+                pick_hint_var.set(f"已锁定手动吸管：{' / '.join(_ps)}（点「复位」恢复自动）")
+            elif self._darkroom_params.analysis_box is None and self._darkroom_params.film_mode == "color_neg":
+                pick_hint_var.set("已自动识别曝光画幅（无需手动框选）")
+            else:
+                pick_hint_var.set("")
+
+        sync_ui_hook[0] = _sync_all_ui_from_params
+
         def _copy_params():
             self._darkroom_clipboard = self._darkroom_params.to_dict()
-            pick_hint_var.set("已拷贝当前暗房设置（切图后可点「粘贴设置」）")
+            pick_hint_var.set("已拷贝当前照片暗房设置（切到目标照片点「粘贴设置」生效）")
 
         def _paste_params():
             clip = getattr(self, "_darkroom_clipboard", None)
             if not clip:
                 pick_hint_var.set("暂无已拷贝设置，请先点「拷贝设置」")
                 return
-            self._darkroom_params = DarkroomParams.from_dict(clip)
-            self._render_darkroom_tab()
+            # 粘贴时保留目标照片自身的裁切框/旋转/翻转（只同步色彩、曝光与去色罩参数），避免把横图裁切套到竖图
+            pasted = DarkroomParams.from_dict(clip)
+            pasted.crop_box = self._darkroom_params.crop_box
+            pasted.crop_aspect = self._darkroom_params.crop_aspect
+            pasted.rotate_deg = self._darkroom_params.rotate_deg
+            pasted.flip_h = self._darkroom_params.flip_h
+            pasted.flip_v = self._darkroom_params.flip_v
+            self._darkroom_params = pasted
+            _sync_all_ui_from_params()
+            _persist_roll_params(force=True)
+            pick_hint_var.set("已将拷贝的调色参数粘贴到当前照片")
+            _render_preview(False)
 
         def _reset_all():
-            self._darkroom_params = DarkroomParams()
-            self._render_darkroom_tab()
+            p_now_r = cur_path_ref[0]
+            if p_now_r is not None and p_now_r.exists():
+                try:
+                    self._darkroom_manual_modes.pop(str(p_now_r.resolve()).lower(), None)
+                    self.store.set_setting(_photo_param_key(p_now_r), "")
+                except Exception:
+                    pass
+                self._darkroom_params = DarkroomParams(film_mode=_detect_mode_cached(p_now_r))
+            else:
+                self._darkroom_params = DarkroomParams()
+            _sync_all_ui_from_params()
+            base_pil_cache[0] = None
+            _render_preview(reset_view=True)
 
         for col_f, (ftxt, fcmd) in enumerate([
             ("预设", _open_presets_menu),
@@ -4140,7 +4868,17 @@ class RollEaseDesktopApp(tk.Tk):
         # ---- 顶栏右侧导出按钮（后台线程 + 实时进度条 + 支持中途取消，彻底杜绝界面卡死未响应）----
         def _run_async_export(targets: list[Path], out_dir: Path, title_txt: str, is_batch: bool):
             import time
+            # 主线程先按单张独立快照每张照片的参数（绝不把当前照片的吸管/裁切硬套到整卷，也避免后台线程读 SQLite）
+            _persist_roll_params()
             params_snap = DarkroomParams.from_dict(self._darkroom_params.to_dict())
+            per_photo_params: dict[Path, DarkroomParams] = {}
+            if is_batch:
+                cur_p_res = cur_path_ref[0].resolve() if (cur_path_ref[0] is not None and cur_path_ref[0].exists()) else None
+                for t_p in targets:
+                    if cur_p_res is not None and t_p.resolve() == cur_p_res:
+                        per_photo_params[t_p] = params_snap
+                    else:
+                        per_photo_params[t_p] = _load_photo_params(t_p)
             cancel_flag = [False]
             t_start = time.monotonic()
 
@@ -4176,7 +4914,7 @@ class RollEaseDesktopApp(tk.Tk):
 
             def _do_cancel():
                 cancel_flag[0] = True
-                status_var.set("正在取消，等待当前帧安全结束...")
+                status_var.set("正在取消，等待当前照片安全结束...")
 
             ClassicPillButton(foot_p, text="取消导出", variant="silver", height=self._px(25), radius=5, font=self._font(8), parent_bg=s.surface, command=_do_cancel).pack(side="right")
             dlg.protocol("WM_DELETE_WINDOW", _do_cancel)
@@ -4207,6 +4945,7 @@ class RollEaseDesktopApp(tk.Tk):
                         targets, params_snap, out_dir,
                         on_progress=_on_prog,
                         cancel_check=lambda: cancel_flag[0],
+                        params_resolver=(lambda p_i: per_photo_params.get(p_i, params_snap)) if is_batch else None,
                     )
                     err = None
                 except Exception as exc:
@@ -4272,8 +5011,8 @@ class RollEaseDesktopApp(tk.Tk):
                 return
             _run_async_export(list(photos), out_dir, f"整卷批量冲洗 ({len(photos)} 张)", is_batch=True)
 
-        ClassicPillButton(exp_grp, text="导出当前正片", variant="green", height=self._px(26), radius=5, font=self._font(8, "bold"), parent_bg=dk_bar, command=_export_single).pack(side="left", padx=3)
-        ClassicPillButton(exp_grp, text=f"批量导出 ({len(photos)}张)", variant="blue", height=self._px(26), radius=5, font=self._font(8), parent_bg=dk_bar, command=_export_roll_batch).pack(side="left", padx=2)
+        ClassicPillButton(exp_grp, text="导出当前正片", variant="blue", height=self._px(26), radius=5, font=self._font(8, "bold"), parent_bg=dk_bar, command=_export_single).pack(side="left", padx=3)
+        ClassicPillButton(exp_grp, text=f"批量导出 ({len(photos)}张)", variant="silver", height=self._px(26), radius=5, font=self._font(8), parent_bg=dk_bar, command=_export_roll_batch).pack(side="left", padx=2)
 
         _render_preview(reset_view=True)
 
@@ -4315,7 +5054,14 @@ class RollEaseDesktopApp(tk.Tk):
         col = tk.Frame(hdr, bg=s.bg)
         col.grid(row=0, column=1, sticky="ew", padx=(0, 10))
         tk.Label(col, text=f"{rec['filmName']} — GPS 轨迹与坐标台", font=self._font(14, "bold", family="Georgia"), bg=s.bg, fg="#634B45", anchor="w").pack(anchor="w")
-        tk.Label(col, text=f"相机：{rec['camera']}  ·  已标记 GPS：{gps_cnt} / {total_frames} 帧  ·  单击定位 · 双击编辑 · 右键地图拾取", font=self._font(8), bg=s.bg, fg=s.muted, anchor="w").pack(anchor="w")
+        gps_cam = str(rec.get("camera") or "").strip()
+        if gps_cam == "待匹配相机":
+            gps_cam = ""
+        gps_sub_parts = ([f"相机：{gps_cam}"] if gps_cam else []) + [
+            f"已标记 GPS：{gps_cnt} / {total_frames} 张",
+            "单击定位 · 双击编辑 · 右键地图拾取",
+        ]
+        tk.Label(col, text="  ·  ".join(gps_sub_parts), font=self._font(8), bg=s.bg, fg=s.muted, anchor="w").pack(anchor="w")
         gps_acts = tk.Frame(hdr, bg=s.bg)
         gps_acts.grid(row=0, column=2, sticky="e")
         ClassicPillButton(gps_acts, text="批量设GPS", icon=self.assets.get_classic_icon("gps", 14), command=lambda: self._batch_set_gps_dialog(rec), height=self._px(26), radius=6, font=self._font(8), parent_bg=s.bg).pack(side="left", padx=2)
@@ -4331,7 +5077,7 @@ class RollEaseDesktopApp(tk.Tk):
 
         cols = ("frame", "photo", "lat", "lon", "time", "note")
         tree = ttk.Treeview(tbl_box, columns=cols, show="headings", style="RollEase.Treeview")
-        for cid, cname, cw in [("frame", "帧号", 48), ("photo", "对应成片", 112), ("lat", "纬度", 82), ("lon", "经度", 82), ("time", "时间", 88), ("note", "备注", 100)]:
+        for cid, cname, cw in [("frame", "序号", 48), ("photo", "对应成片", 112), ("lat", "纬度", 82), ("lon", "经度", 82), ("time", "时间", 88), ("note", "备注", 100)]:
             tree.heading(cid, text=cname)
             tree.column(cid, width=cw, minwidth=44, stretch=(cid in ("photo", "note")), anchor="center" if cid in ("frame", "lat", "lon") else "w")
         vsb = ClassicScrollbar(tbl_box, command=tree.yview, width=15, parent_bg=s.surface)
@@ -4352,84 +5098,153 @@ class RollEaseDesktopApp(tk.Tk):
             notes_txt = " ; ".join(([str(fm["note"])] if (fm and fm.get("note")) else []) + frame_map.get(fno, []))
             tree.insert("", "end", iid=str(fno), values=(f"#{fno:02d}", photo_name, lat_s, lon_s, ts_s, notes_txt))
 
-        # 右半：内置交互式地图（支持整卷拍摄轨迹连线、逐帧图钉、地图源切换、右键地图直接拾取坐标写入当前帧）
+        # 右半：内置轨迹地图（优先 Edge WebView2 + 本地 Leaflet GPU 60fps 丝滑渲染；无 WebView2 环境自动回退本地底图）
         map_outer, map_box = make_classic_card(split, s, padx=6, pady=6)
         split.add(map_outer, minsize=380)
 
+        webview_map: WebViewMapWidget | None = None
         map_widget = None
+        offline_cv = None
         map_bar = tk.Frame(map_box, bg=s.surface)
         map_bar.pack(fill="x", pady=(0, 6))
         map_bar.columnconfigure(0, weight=1)
-        tk.Label(map_bar, text="轨迹地图（右键拾取坐标）", font=self._font(8, "bold"), bg=s.surface, fg="#634B45", anchor="w").grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        map_title_var = tk.StringVar(value="轨迹地图")
+        tk.Label(map_bar, textvariable=map_title_var, font=self._font(8, "bold"), bg=s.surface, fg="#634B45", anchor="w").grid(row=0, column=0, sticky="ew", padx=(0, 6))
 
         tile_sources = {
-            "osm": ("OSM", "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png"),
             "gaode": ("高德", "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}"),
-            "sat": ("卫星", "https://mt0.google.com/vt/lyrs=s&hl=zh-CN&x={x}&y={y}&z={z}"),
+            "sat": ("卫星", "https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}"),
+            "osm": ("OSM", "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png"),
+            "offline": ("本地世界", None),
         }
-        cur_tile = [self.store.get_setting("map_tile_source", "osm")]
-        if cur_tile[0] not in tile_sources:
-            cur_tile[0] = "osm"
+        saved_tile = self.store.get_setting("map_tile_source", "")
+        cur_tile = [saved_tile if saved_tile in tile_sources else "gaode"]
+
+        map_stage = tk.Frame(map_box, bg=s.surface)
+        map_stage.pack(fill="both", expand=True)
+
+        def _pick_coord_for_selected_xy(lat: float, lon: float):
+            rid = self._record_remote_id(rec)
+            if rid is None:
+                return
+            fno = self.selected_frame_no or 1
+            self.store.set_frame_gps(rid, fno, float(lat), float(lon), camera=str(rec.get("camera") or ""))
+            self._refresh_view()
+
+        def _select_frame_from_map(fno: int):
+            if tree.winfo_exists() and tree.exists(str(fno)):
+                tree.selection_set(str(fno))
+                tree.see(str(fno))
+            _on_sel(from_map=True)
+
+        use_wv2 = is_webview2_available()
+
+        def _mount_map(mode_key: str):
+            nonlocal webview_map, map_widget, offline_cv
+            if use_wv2 and webview_map is not None and webview_map.winfo_exists():
+                map_title_var.set(f"轨迹地图（{tile_sources[mode_key][0]} · GPU 60fps · 右键拾取坐标）")
+                webview_map.set_layer(mode_key)
+                return
+
+            for ch in map_stage.winfo_children():
+                ch.destroy()
+            webview_map = None
+            map_widget = None
+            offline_cv = None
+            self._active_map_widget = None
+
+            if use_wv2:
+                try:
+                    map_title_var.set(f"轨迹地图（{tile_sources[mode_key][0]} · GPU 60fps · 右键拾取坐标）")
+                    webview_map = WebViewMapWidget(
+                        map_stage,
+                        source=mode_key,
+                        gps_points=gps_points,
+                        selected_fno=self.selected_frame_no,
+                        on_select_frame=lambda fno: self._post_ui(lambda f=fno: _select_frame_from_map(f)),
+                        on_pick_coord=lambda la, lo: self._post_ui(lambda a=la, b=lo: _pick_coord_for_selected_xy(a, b)),
+                        lang=self.ui_lang,
+                    )
+                    webview_map.pack(fill="both", expand=True)
+                    self._active_map_widget = webview_map
+                    return
+                except Exception:
+                    webview_map = None
+
+            if mode_key == "offline":
+                map_title_var.set("轨迹地图（本地世界底图 · 0ms 离线交互）")
+                offline_cv = OfflineVectorMapCanvas(
+                    map_stage,
+                    gps_points=gps_points,
+                    selected_fno=self.selected_frame_no,
+                    on_select_frame=_select_frame_from_map,
+                    on_pick_coord=_pick_coord_for_selected_xy,
+                    font_fn=self._font,
+                    px_fn=self._px,
+                )
+                offline_cv.pack(fill="both", expand=True)
+                self._active_map_widget = offline_cv
+                return
+
+            map_title_var.set(f"轨迹地图（{tile_sources[mode_key][0]} · 右键拾取坐标）")
+            try:
+                import tkintermapview
+
+                map_widget = tkintermapview.TkinterMapView(map_stage, corner_radius=4, max_zoom=18)
+                map_widget.pack(fill="both", expand=True)
+                map_widget.set_tile_server(tile_sources[mode_key][1], max_zoom=18)
+
+                if gps_points:
+                    for fno, lat, lon in gps_points:
+                        map_widget.set_marker(lat, lon, text=f"#{fno:02d}")
+                    if len(gps_points) >= 2:
+                        map_widget.set_path([(lat, lon) for _, lat, lon in gps_points], color="#25648B", width=3)
+                    avg_lat = sum(p[1] for p in gps_points) / len(gps_points)
+                    avg_lon = sum(p[2] for p in gps_points) / len(gps_points)
+                    map_widget.set_position(avg_lat, avg_lon)
+                    map_widget.set_zoom(13 if len(gps_points) > 1 else 15)
+                else:
+                    map_widget.set_position(35.6762, 139.6503)
+                    map_widget.set_zoom(5)
+
+                map_widget.add_right_click_menu_command(
+                    label="将此坐标设为当前照片 GPS",
+                    command=lambda coords: _pick_coord_for_selected_xy(coords[0], coords[1]),
+                    pass_coords=True,
+                )
+                self._active_map_widget = map_widget
+            except Exception as exc:
+                self._active_map_widget = None
+                tk.Label(
+                    map_stage,
+                    text=f"在线地图初始化失败（可切回「本地世界」或点底部「地图」在浏览器打开）：\n{exc}",
+                    font=self._font(9),
+                    bg=s.surface,
+                    fg=s.muted,
+                    justify="center",
+                ).pack(expand=True)
+
+        tile_grp = tk.Frame(map_bar, bg=s.surface)
+        tile_grp.grid(row=0, column=1, sticky="e")
+
+        def _render_tile_buttons():
+            for ch in tile_grp.winfo_children():
+                ch.destroy()
+            for tk_k, (tk_lbl, _) in tile_sources.items():
+                ClassicPillButton(
+                    tile_grp, text=tk_lbl, height=self._px(23), radius=5, font=self._font(8),
+                    variant=("blue" if cur_tile[0] == tk_k else "silver"),
+                    parent_bg=s.surface, command=lambda k=tk_k: _switch_tile(k),
+                ).pack(side="left", padx=2)
 
         def _switch_tile(key_t: str):
             cur_tile[0] = key_t
             self.store.set_setting("map_tile_source", key_t)
-            if map_widget is not None:
-                map_widget.set_tile_server(tile_sources[key_t][1], max_zoom=19)
+            _render_tile_buttons()
+            _mount_map(key_t)
 
-        tile_grp = tk.Frame(map_bar, bg=s.surface)
-        tile_grp.grid(row=0, column=1, sticky="e")
-        for tk_k, (tk_lbl, _) in tile_sources.items():
-            ClassicPillButton(
-                tile_grp, text=tk_lbl, height=self._px(23), radius=5, font=self._font(8),
-                parent_bg=s.surface, command=lambda k=tk_k: _switch_tile(k),
-            ).pack(side="left", padx=2)
-
-        try:
-            import tkintermapview
-
-            map_widget = tkintermapview.TkinterMapView(map_box, corner_radius=4)
-            map_widget.pack(fill="both", expand=True)
-            map_widget.set_tile_server(tile_sources[cur_tile[0]][1], max_zoom=19)
-
-            if gps_points:
-                for fno, lat, lon in gps_points:
-                    map_widget.set_marker(lat, lon, text=f"#{fno:02d}")
-                if len(gps_points) >= 2:
-                    map_widget.set_path([(lat, lon) for _, lat, lon in gps_points], color="#25648B", width=3)
-                avg_lat = sum(p[1] for p in gps_points) / len(gps_points)
-                avg_lon = sum(p[2] for p in gps_points) / len(gps_points)
-                map_widget.set_position(avg_lat, avg_lon)
-                map_widget.set_zoom(13 if len(gps_points) > 1 else 15)
-            else:
-                map_widget.set_position(35.6762, 139.6503)
-                map_widget.set_zoom(5)
-
-            def _pick_coord_for_selected(coords):
-                lat, lon = float(coords[0]), float(coords[1])
-                rid = self._record_remote_id(rec)
-                if rid is None:
-                    return
-                fno = self.selected_frame_no or 1
-                self.store.set_frame_gps(rid, fno, lat, lon, camera=str(rec.get("camera") or ""))
-                self._refresh_view()
-
-            map_widget.add_right_click_menu_command(
-                label="将此坐标设为当前选中帧 GPS",
-                command=_pick_coord_for_selected,
-                pass_coords=True,
-            )
-            self._active_map_widget = map_widget
-        except Exception as exc:
-            self._active_map_widget = None
-            tk.Label(
-                map_box,
-                text=f"内置地图初始化失败（可点击底部「地图」在浏览器打开）：\n{exc}",
-                font=self._font(9),
-                bg=s.surface,
-                fg=s.muted,
-                justify="center",
-            ).pack(expand=True)
+        _render_tile_buttons()
+        _mount_map(cur_tile[0])
 
         def _edit_sel(_e=None):
             sel = tree.selection()
@@ -4438,7 +5253,7 @@ class RollEaseDesktopApp(tk.Tk):
                 self.selected_frame_no = fno
                 self._edit_single_frame_gps_dialog(rec, fno, exif_by_frame.get(fno))
 
-        def _on_sel(_e=None):
+        def _on_sel(_e=None, from_map: bool = False):
             sel = tree.selection()
             if sel:
                 fno = int(sel[0])
@@ -4446,7 +5261,12 @@ class RollEaseDesktopApp(tk.Tk):
                 fm = exif_by_frame.get(fno)
                 p = photos[fno - 1] if fno <= len(photos) else None
                 self._update_blue_bar_and_tray(rec, fno, p, fm, frame_map.get(fno, []))
-                if map_widget is not None and fm and fm.get("latitude") is not None and fm.get("longitude") is not None:
+                if webview_map is not None and webview_map.winfo_exists():
+                    if not from_map:
+                        webview_map.select_frame(fno, fly=True)
+                elif offline_cv is not None and offline_cv.winfo_exists():
+                    offline_cv.set_selected_frame(fno, center_on_pin=True)
+                elif map_widget is not None and fm and fm.get("latitude") is not None and fm.get("longitude") is not None:
                     map_widget.set_position(float(fm["latitude"]), float(fm["longitude"]))
                     if map_widget.zoom < 14:
                         map_widget.set_zoom(15)
@@ -4461,25 +5281,97 @@ class RollEaseDesktopApp(tk.Tk):
         wrap.pack(fill="both", expand=True)
         hdr = tk.Frame(wrap, bg=s.bg)
         hdr.pack(fill="x", pady=(0, 10))
-        ic = self.assets.get_classic_icon("film_stock", 32)
+        ic = self.assets.get_classic_icon("film_stock", self._px(30))
         if ic:
+            self._ui_refs.append(ic)
             tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 10))
         tk.Label(hdr, text=f"在库胶卷总览（共 {len(films)} 卷）", font=self._font(13, "bold", family="Georgia"), bg=s.bg, fg=s.text).pack(side="left")
 
-        outer, box = make_classic_card(wrap, s, padx=6, pady=6)
-        outer.pack(fill="both", expand=True)
-        cols = ("name", "format", "location", "expiry", "price", "note")
-        tree = ttk.Treeview(box, columns=cols, show="headings", style="RollEase.Treeview")
-        vsb_st = ClassicScrollbar(box, command=tree.yview, width=15, parent_bg=s.surface)
-        tree.configure(yscrollcommand=vsb_st.set)
-        for col, title, w in [("name", "胶卷型号", 240), ("format", "画幅", 80), ("location", "存放位置", 110), ("expiry", "有效期至", 120), ("price", "单价", 80), ("note", "备注", 300)]:
-            tree.heading(col, text=title)
-            tree.column(col, width=w, anchor="center" if col in ("format", "location", "expiry", "price") else "w")
+        if not films:
+            tk.Label(wrap, text="暂无在库胶卷", font=self._font(10), bg=s.bg, fg=s.muted).pack(expand=True)
+            return
+
+        # 按 (型号, 画幅, 位置) 合并为清晰的拟物胶卷卡片，每张左侧展示自制矢量胶卷盒封面
+        grouped: dict[tuple[str, str, str], dict] = {}
         for f in films:
-            price = f"¥{f['purchasePrice']}" if f.get("purchasePrice") is not None else "—"
-            tree.insert("", "end", values=(f["name"], f.get("format") or "135", f["location"], fmt_date(f["expiryDateMillis"]), price, f.get("note") or ""))
-        tree.pack(side="left", fill="both", expand=True)
-        vsb_st.pack(side="right", fill="y")
+            fn = str(f.get("name") or "").strip()
+            fmt = str(f.get("format") or "135").strip()
+            loc = str(f.get("location") or "—").strip()
+            gkey = (fn, fmt, loc)
+            if gkey not in grouped:
+                grouped[gkey] = {
+                    "name": fn,
+                    "format": fmt,
+                    "location": loc,
+                    "count": 0,
+                    "min_expiry": f.get("expiryDateMillis"),
+                    "price": f.get("purchasePrice"),
+                    "notes": [],
+                }
+            g = grouped[gkey]
+            g["count"] += 1
+            exp = f.get("expiryDateMillis")
+            if exp and (not g["min_expiry"] or exp < g["min_expiry"]):
+                g["min_expiry"] = exp
+            if g["price"] is None and f.get("purchasePrice") is not None:
+                g["price"] = f.get("purchasePrice")
+            nt = str(f.get("note") or "").strip()
+            if nt and nt not in g["notes"]:
+                g["notes"].append(nt)
+
+        st_cv = tk.Canvas(wrap, bg=s.bg, highlightthickness=0, bd=0)
+        st_sb = ClassicScrollbar(wrap, command=st_cv.yview, width=self._px(15), parent_bg=s.bg)
+        list_host = tk.Frame(st_cv, bg=s.bg)
+        st_win = st_cv.create_window((0, 0), window=list_host, anchor="nw")
+        list_host.bind("<Configure>", lambda _e: st_cv.configure(scrollregion=st_cv.bbox("all")))
+        st_cv.bind("<Configure>", lambda e: st_cv.itemconfig(st_win, width=e.width))
+        st_cv.configure(yscrollcommand=st_sb.set)
+        st_cv.pack(side="left", fill="both", expand=True)
+        st_sb.pack(side="right", fill="y")
+        self._bind_canvas_wheel(st_cv)
+
+        for g in sorted(grouped.values(), key=lambda x: (x["min_expiry"] or 9e18, x["name"].lower())):
+            outer, card = make_classic_card(list_host, s, padx=self._px(12), pady=self._px(9))
+            outer.pack(fill="x", pady=self._px(4))
+
+            cover_ic = self.assets.get_film_icon(g["name"], self._px(44)) or self.assets.get_classic_icon("film_stock", self._px(36))
+            if cover_ic is not None:
+                self._ui_refs.append(cover_ic)
+                tk.Label(card, image=cover_ic, bg=s.surface).pack(side="left", padx=(0, self._px(12)))
+
+            # 右侧醒目卷数徽章
+            cnt_txt = f"× {g['count']} 卷"
+            tk.Label(
+                card, text=cnt_txt, font=self._font(9, "bold"),
+                bg="#EDF4FB", fg="#25648B", padx=self._px(10), pady=self._px(4),
+                highlightbackground="#C3D7EA", highlightthickness=1,
+            ).pack(side="right", padx=(self._px(10), 0))
+
+            info = tk.Frame(card, bg=s.surface)
+            info.pack(side="left", fill="x", expand=True)
+
+            row1 = tk.Frame(info, bg=s.surface)
+            row1.pack(fill="x")
+            tk.Label(row1, text=g["name"], font=self._font(11, "bold"), bg=s.surface, fg=s.text, anchor="w").pack(side="left")
+            tk.Label(
+                row1, text=g["format"], font=self._font(7, "bold"),
+                bg="#F1F3F6", fg="#4B5563", padx=self._px(6), pady=self._px(1),
+                highlightbackground="#D1D5DB", highlightthickness=1,
+            ).pack(side="left", padx=(self._px(8), 0))
+            meta = self.assets.resolve_film_meta(g["name"])
+            if meta:
+                cat_txt = str(meta.get("category") or "").strip()
+                iso_txt = str(meta.get("iso") or "").strip()
+                parts_m = [tx(cat_txt) if cat_txt else ""] + ([f"ISO {iso_txt}"] if iso_txt else [])
+                badge_m = " · ".join(p for p in parts_m if p)
+                if badge_m:
+                    tk.Label(row1, text=badge_m, font=self._font(8), bg=s.surface, fg=s.muted).pack(side="left", padx=(self._px(8), 0))
+
+            price_str = f"¥{g['price']}" if g["price"] is not None else "—"
+            sub_parts = [f"存放位置: {g['location']}", f"有效期至: {fmt_date(g['min_expiry'])}", f"单价: {price_str}"]
+            if g["notes"]:
+                sub_parts.append(" / ".join(g["notes"]))
+            tk.Label(info, text="   ·   ".join(sub_parts), font=self._font(8), bg=s.surface, fg=s.muted, anchor="w").pack(fill="x", pady=(self._px(3), 0))
 
     def _render_cameras_tab(self):
         s = self.skin
@@ -4490,14 +5382,17 @@ class RollEaseDesktopApp(tk.Tk):
         hdr.pack(fill="x", pady=(0, 10))
         ic = self.assets.get_classic_icon("camera", self._px(30))
         if ic:
+            self._ui_refs.append(ic)
             tk.Label(hdr, image=ic, bg=s.bg).pack(side="left", padx=(0, 10))
         tk.Label(hdr, text=f"我的相机库（共 {len(cams)} 台）", font=self._font(13, "bold", family="Georgia"), bg=s.bg, fg=s.text).pack(side="left")
 
         for cam in cams:
             outer, card = make_classic_card(wrap, s, padx=14, pady=10)
             outer.pack(fill="x", pady=4)
-            logo = self.assets.get_cam_logo(cam.get("logoKey"), self._px(24))
+            ck = self.assets.resolve_cam_logo_key(cam.get("name"), explicit_key=cam.get("logoKey"))
+            logo = self.assets.get_cam_logo(ck, self._px(24)) if ck else None
             if logo:
+                self._ui_refs.append(logo)
                 tk.Label(card, image=logo, bg=s.surface).pack(side="left", padx=(0, 12))
             tk.Label(card, text=f"{cam['name']}   [{cam['format']}]", font=self._font(11, "bold"), bg=s.surface, fg=s.text).pack(side="left")
             if cam.get("note"):
@@ -4532,7 +5427,7 @@ class RollEaseDesktopApp(tk.Tk):
             tk.Label(hdr, image=ic, bg=s.surface).pack(side="left", padx=(0, 10))
         tk.Label(hdr, text="局域网 Wi-Fi 扫码自动同步（免注册、不经云端）", font=self._font(11, "bold"), bg=s.surface, fg=s.text).pack(side="left")
         tk.Label(hdr, text=f"上次同步：{self._format_last_sync_time()}", font=self._font(8, "bold"), bg="#EDF4FB", fg="#25648B", padx=8, pady=2).pack(side="right")
-        tk.Label(lan_card, text="开启后，用手机「不胶虑 → 设置 → 局域网扫码同步」或系统相机一扫下方二维码，即可自动双向合并胶卷库存、相机、装拍记录与帧级 GPS。", font=self._font(8), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(0, 10))
+        tk.Label(lan_card, text="开启后，用手机「不胶虑 → 设置 → 局域网扫码同步」或系统相机一扫下方二维码，即可自动双向合并胶卷库存、相机、装拍记录与逐张 GPS。", font=self._font(8), bg=s.surface, fg=s.muted).pack(anchor="w", pady=(0, 10))
 
         lan_row = tk.Frame(lan_card, bg=s.surface)
         lan_row.pack(fill="x")
@@ -4581,7 +5476,7 @@ class RollEaseDesktopApp(tk.Tk):
                 text=(
                     "1. 确保手机与电脑连接同一个 Wi-Fi 局域网\n"
                     "2. 打开手机「不胶虑 → 设置 → 局域网扫码同步」或直接用系统相机扫码\n"
-                    "3. 自动合并胶卷库存、相机库、装拍记录与全部帧级 GPS 坐标\n"
+                    "3. 自动合并胶卷库存、相机库、装拍记录与全部逐张 GPS 坐标\n"
                     f"4. 动态配对 PIN：{self.lan_server.pin}（同一来源输错 5 次自动锁定该 IP）"
                 ),
                 font=("Microsoft YaHei UI", 9),
@@ -4641,9 +5536,8 @@ class RollEaseDesktopApp(tk.Tk):
         """整页底片照自动对齐乱序冲扫数码照对话框（纯本地离线 · 非破坏性排序）。"""
         s = self.skin
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"底片页自动对齐 — {rec.get('filmName', '')}")
-        dlg.geometry("940x680")
-        dlg.minsize(780, 540)
         dlg.configure(bg=s.bg)
         dlg.transient(self)
 
@@ -4731,7 +5625,7 @@ class RollEaseDesktopApp(tk.Tk):
                 pass
 
         cv = tk.Canvas(body_wrap, bg="#FFFFFF", highlightthickness=1, highlightbackground=s.border)
-        sb = ClassicScrollbar(body_wrap, orient="vertical", command=cv.yview)
+        sb = ClassicScrollbar(body_wrap, command=cv.yview, width=self._px(15), parent_bg=s.bg)
         cv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         cv.pack(side="left", fill="both", expand=True)
@@ -4808,9 +5702,9 @@ class RollEaseDesktopApp(tk.Tk):
                     def _mark_blank(i=idx):
                         matches[i].photo_path = None
                         matches[i].score = 0.0
-                        status_var.set(f"已将 #{i + 1:02d} 标为空帧/跳过（不影响其余帧号对齐）。")
+                        status_var.set(f"已将 #{i + 1:02d} 标为空位/跳过（不影响其余顺序对齐）。")
                         _render_matches()
-                    ClassicPillButton(rf, text="空帧跳过", height=24, radius=5, parent_bg=row_bg, command=_mark_blank).pack(side="right", padx=(4, 0))
+                    ClassicPillButton(rf, text="空位跳过", height=24, radius=5, parent_bg=row_bg, command=_mark_blank).pack(side="right", padx=(4, 0))
                 tk.Frame(inner, bg="#E6E9EE", height=1).pack(fill="x")
 
         def _run_align():
@@ -4858,7 +5752,7 @@ class RollEaseDesktopApp(tk.Tk):
 
             threading.Thread(target=_worker, daemon=True).start()
 
-        ClassicPillButton(r2, text="开始智能对齐", variant="green", height=26, radius=6, parent_bg=s.surface, command=_run_align).pack(side="right")
+        ClassicPillButton(r2, text="开始智能对齐", variant="blue", height=self._px(28), radius=6, font=self._font(9, "bold"), parent_bg=s.surface, command=_run_align).pack(side="right")
 
         # 底部操作条
         foot = tk.Frame(dlg, bg=s.bg)
@@ -4875,13 +5769,13 @@ class RollEaseDesktopApp(tk.Tk):
                 return
             save_album_frame_order(album_dir, ordered, frame_map=frame_map_out)
             extra = (
-                f"\n\n提示：本次包含 {skipped_cnt} 个空帧占位，已按显式帧号映射保存；如需让其他看图软件也严格保留空号，建议同时点击「导出重命名副本」。"
+                f"\n\n提示：本次包含 {skipped_cnt} 个空位占位，已按显式序号映射保存；如需让其他看图软件也严格保留空号，建议同时点击「导出重命名副本」。"
                 if skipped_cnt > 0
                 else ""
             )
             messagebox.showinfo(
                 "已应用底片顺序",
-                f"已将 {len(ordered)} 张照片的帧序写入 {ORDER_FILE_NAME}（未修改原文件名）。\n相册缩略图、逐帧拍摄笔记与 GPS 坐标现已按新顺序自动对齐！{extra}",
+                f"已将 {len(ordered)} 张照片的顺序写入 {ORDER_FILE_NAME}（未修改原文件名）。\n相册缩略图、逐张拍摄笔记与 GPS 坐标现已按新顺序自动对齐！{extra}",
                 parent=dlg,
             )
             dlg.destroy()
@@ -4901,11 +5795,12 @@ class RollEaseDesktopApp(tk.Tk):
                 return
             out_dir = album_dir / "aligned_ordered"
             outs = export_ordered_copies(pairs, out_dir)
-            messagebox.showinfo("导出成功", f"已按真实底片帧号非破坏性导出 {len(outs)} 张重命名副本至：\n{out_dir}", parent=dlg)
+            messagebox.showinfo("导出成功", f"已按真实底片序号非破坏性导出 {len(outs)} 张重命名副本至：\n{out_dir}", parent=dlg)
 
-        ClassicPillButton(foot, text="还原默认顺序", height=28, radius=6, parent_bg=s.bg, command=_reset_order).pack(side="right", padx=(6, 0))
-        ClassicPillButton(foot, text="导出重命名副本", variant="blue", height=28, radius=6, parent_bg=s.bg, command=_export_renamed).pack(side="right", padx=(6, 0))
-        ClassicPillButton(foot, text="应用排序到相册", variant="green", height=28, radius=6, parent_bg=s.bg, command=_apply_order).pack(side="right", padx=(6, 0))
+        ClassicPillButton(foot, text="还原默认顺序", height=self._px(30), radius=6, font=self._font(9), parent_bg=s.bg, command=_reset_order).pack(side="right", padx=(6, 0))
+        ClassicPillButton(foot, text="导出重命名副本", variant="silver", height=self._px(30), radius=6, font=self._font(9), parent_bg=s.bg, command=_export_renamed).pack(side="right", padx=(6, 0))
+        ClassicPillButton(foot, text="应用排序到相册", variant="blue", height=self._px(30), radius=6, font=self._font(9, "bold"), parent_bg=s.bg, command=_apply_order).pack(side="right", padx=(6, 0))
+        self._center_dialog(dlg, min_w=1040, min_h=720)
 
     def _action_export_contact_sheet_current(self):
         rec = self._current_record()
@@ -4919,28 +5814,190 @@ class RollEaseDesktopApp(tk.Tk):
         self._export_contact_sheet_dialog(rec, ps)
 
     def _export_contact_sheet_dialog(self, rec: dict, photos: list[Path]):
-        """导出整卷高清 35mm 齿孔接触印样大图（暗房黑底 / 档案白底）。"""
-        s = self.skin
+        """导出整卷高清 35mm 齿孔接触印样大图（暗房黑底 / 浅色白底 · 实时预览 + 竖图横排 + 负片去色罩 + 文件名开关）。"""
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"导出 35mm 接触印样 — {rec.get('filmName', '')}")
-        dlg.geometry("420x230")
-        dlg.configure(bg=s.bg)
         dlg.transient(self)
-        outer, card = make_classic_card(dlg, s, padx=16, pady=14)
-        outer.pack(fill="both", expand=True, padx=12, pady=12)
+        apply_windows_glass(dlg)
+
+        card, foot = self._build_dialog_chrome(
+            dlg,
+            title=f"导出 35mm 接触印样 — {rec.get('filmName', '')}",
+            subtitle="实时预览 35mm 齿孔接触印样，支持竖图自动横排与负片去色罩",
+            icon_name="roll_folder",
+        )
 
         theme_var = tk.StringVar(value="dark")
         cols_var = tk.IntVar(value=6)
-        tk.Label(card, text="风格主题：", font=self._font(9, "bold"), bg=s.surface, fg=s.text).pack(anchor="w")
-        r1 = tk.Frame(card, bg=s.surface)
-        r1.pack(fill="x", pady=(4, 10))
-        tk.Radiobutton(r1, text="暗房黑底（贴边齿孔）", variable=theme_var, value="dark", bg=s.surface, font=self._font(9)).pack(side="left", padx=(0, 12))
-        tk.Radiobutton(r1, text="浅色档案白底", variable=theme_var, value="light", bg=s.surface, font=self._font(9)).pack(side="left")
+        show_fn_var = tk.BooleanVar(value=True)
+        auto_rot_var = tk.BooleanVar(value=True)
+        auto_inv_var = tk.BooleanVar(value=False)
+        date_txt = fmt_date(rec.get("loadedDateMillis"))
 
-        r2 = tk.Frame(card, bg=s.surface)
-        r2.pack(fill="x", pady=(0, 12))
-        tk.Label(r2, text="每行张数：", font=self._font(9), bg=s.surface, fg=s.text).pack(side="left")
-        tk.Spinbox(r2, from_=3, to=8, width=4, textvariable=cols_var, font=self._font(9)).pack(side="left", padx=6)
+        # 顶部参数控制栏（全部采用统一拟物分段条与勾选框，告别 Win95 原生圆点）
+        ctrl = tk.Frame(card, bg="#F8F9FB", highlightbackground="#E0E4EA", highlightthickness=1, padx=self._px(14), pady=self._px(10))
+        ctrl.pack(fill="x", pady=(0, 12))
+
+        r1 = tk.Frame(ctrl, bg="#F8F9FB")
+        r1.pack(fill="x", pady=(0, 8))
+        tk.Label(r1, text="风格主题：", font=self._font(9, "bold"), bg="#F8F9FB", fg="#3A4452").pack(side="left", padx=(0, 6))
+        theme_slot = tk.Frame(r1, bg="#F8F9FB")
+        theme_slot.pack(side="left", padx=(0, 18))
+
+        def _render_theme_seg():
+            for ch in theme_slot.winfo_children():
+                ch.destroy()
+            ClassicSegmentedBar(
+                theme_slot,
+                items=[
+                    ("dark", "暗房黑底", None, theme_var.get() == "dark", lambda: (theme_var.set("dark"), _render_theme_seg(), _schedule_preview(10))),
+                    ("light", "浅色白底", None, theme_var.get() == "light", lambda: (theme_var.set("light"), _render_theme_seg(), _schedule_preview(10))),
+                ],
+                height=self._px(26), radius=5, font=self._font(8), parent_bg="#F8F9FB",
+            ).pack(side="left")
+
+        _render_theme_seg()
+
+        tk.Label(r1, text="竖图摆放：", font=self._font(9, "bold"), bg="#F8F9FB", fg="#3A4452").pack(side="left", padx=(0, 6))
+        rot_slot = tk.Frame(r1, bg="#F8F9FB")
+        rot_slot.pack(side="left", padx=(0, 18))
+
+        def _render_rot_seg():
+            for ch in rot_slot.winfo_children():
+                ch.destroy()
+            ClassicSegmentedBar(
+                rot_slot,
+                items=[
+                    ("rot", "竖图横排（35mm 铺满）", None, bool(auto_rot_var.get()), lambda: (auto_rot_var.set(True), _render_rot_seg(), _schedule_preview(10))),
+                    ("keep", "竖图保持竖放", None, not bool(auto_rot_var.get()), lambda: (auto_rot_var.set(False), _render_rot_seg(), _schedule_preview(10))),
+                ],
+                height=self._px(26), radius=5, font=self._font(8), parent_bg="#F8F9FB",
+            ).pack(side="left")
+
+        _render_rot_seg()
+
+        tk.Label(r1, text="每行张数：", font=self._font(9, "bold"), bg="#F8F9FB", fg="#3A4452").pack(side="left", padx=(0, 4))
+        sp_cols = tk.Spinbox(
+            r1, from_=2, to=8, width=3, textvariable=cols_var, font=self._font(9),
+            command=lambda: _schedule_preview(80),
+        )
+        sp_cols.pack(side="left")
+        sp_cols.bind("<Return>", lambda _e: _schedule_preview(20))
+        sp_cols.bind("<FocusOut>", lambda _e: _schedule_preview(20))
+
+        r2 = tk.Frame(ctrl, bg="#F8F9FB")
+        r2.pack(fill="x")
+        ClassicCheckToggle(
+            r2,
+            text="显示文件名（取消勾选后仅保留 01A 底片编号）",
+            variable=show_fn_var,
+            font=self._font(9),
+            parent_bg="#F8F9FB",
+            command=lambda: _schedule_preview(10),
+        ).pack(side="left", padx=(0, 20))
+        ClassicCheckToggle(
+            r2,
+            text="负片自动去色罩（翻拍底片直接出正片印样）",
+            variable=auto_inv_var,
+            font=self._font(9),
+            parent_bg="#F8F9FB",
+            command=lambda: _schedule_preview(10),
+        ).pack(side="left")
+
+        # 中央实时预览画布（经典凹陷框 + 自动等比缩放居中显示）
+        pv_outer, pv_inner = make_classic_sunken_pane(card, inner_bg="#1C1E22")
+        pv_outer.pack(fill="both", expand=True)
+        pv_canvas = tk.Canvas(pv_inner, bg="#1C1E22", highlightthickness=0, bd=0)
+        pv_canvas.pack(fill="both", expand=True)
+
+        pv_state: dict = {"gen": 0, "after_id": None, "pil": None, "tk_img": None}
+        info_var = tk.StringVar(value=f"共 {len(photos)} 张 · 正在生成实时预览…")
+
+        def _draw_fitted_preview():
+            if not dlg.winfo_exists():
+                return
+            pil_img = pv_state.get("pil")
+            cw = max(120, pv_canvas.winfo_width())
+            ch = max(120, pv_canvas.winfo_height())
+            pv_canvas.delete("all")
+            if pil_img is None:
+                pv_canvas.create_text(
+                    cw // 2, ch // 2,
+                    text="正在渲染接触印样实时预览…",
+                    fill="#C8CDD5",
+                    font=self._font(10),
+                )
+                return
+            iw, ih = pil_img.size
+            pad_xy = 16
+            ratio = min((cw - pad_xy * 2) / max(1, iw), (ch - pad_xy * 2) / max(1, ih))
+            tw = max(1, int(iw * ratio))
+            th = max(1, int(ih * ratio))
+            disp = pil_img.resize((tw, th), Image.Resampling.LANCZOS)
+            tk_img = ImageTk.PhotoImage(disp)
+            pv_state["tk_img"] = tk_img
+            pv_canvas.create_image(cw // 2, ch // 2, image=tk_img, anchor="center")
+
+        def _render_preview_now():
+            pv_state["after_id"] = None
+            if not dlg.winfo_exists():
+                return
+            pv_state["gen"] += 1
+            my_gen = pv_state["gen"]
+            try:
+                cur_cols = max(2, min(8, int(cols_var.get())))
+            except Exception:
+                cur_cols = 6
+            cur_theme = theme_var.get()
+            cur_show_fn = bool(show_fn_var.get())
+            cur_auto_rot = bool(auto_rot_var.get())
+            cur_auto_inv = bool(auto_inv_var.get())
+            theme_lbl = "暗房黑底" if cur_theme != "light" else "浅色白底"
+            fn_lbl = "显示文件名" if cur_show_fn else "仅编号"
+            rot_lbl = "竖图横排" if cur_auto_rot else "竖图竖放"
+            info_var.set(f"正在渲染预览（共 {len(photos)} 张 · {cur_cols} 列 · {theme_lbl} · {fn_lbl}）…")
+
+            def _worker():
+                try:
+                    img = render_contact_sheet_image(
+                        rec, photos,
+                        theme=cur_theme,
+                        cols=cur_cols,
+                        date_text=date_txt,
+                        show_filename=cur_show_fn,
+                        scale=0.38,
+                        auto_rotate_portrait=cur_auto_rot,
+                        auto_invert_negative=cur_auto_inv,
+                    )
+                    def _done():
+                        if not dlg.winfo_exists() or pv_state["gen"] != my_gen:
+                            return
+                        pv_state["pil"] = img
+                        info_var.set(f"实时预览 · 共 {len(photos)} 张 · 每行 {cur_cols} 张 · {theme_lbl} · {fn_lbl} · {rot_lbl}")
+                        _draw_fitted_preview()
+                    self._post_ui(_done)
+                except Exception as exc:
+                    def _fail():
+                        if not dlg.winfo_exists() or pv_state["gen"] != my_gen:
+                            return
+                        info_var.set(f"预览渲染失败：{exc}")
+                    self._post_ui(_fail)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _schedule_preview(delay_ms: int = 40):
+            if pv_state["after_id"] is not None:
+                try:
+                    dlg.after_cancel(pv_state["after_id"])
+                except Exception:
+                    pass
+            pv_state["after_id"] = dlg.after(delay_ms, _render_preview_now)
+
+        pv_canvas.bind("<Configure>", lambda _e: _draw_fitted_preview())
+
+        # 底部状态与操作按钮
+        tk.Label(foot, textvariable=info_var, font=self._font(8), bg="#F5F7FA", fg="#5D6876", anchor="w").pack(side="left", fill="x", expand=True)
 
         def _do_export():
             out_p = filedialog.asksaveasfilename(
@@ -4950,11 +6007,27 @@ class RollEaseDesktopApp(tk.Tk):
             )
             if not out_p:
                 return
-            export_contact_sheet_poster(rec, photos, Path(out_p), theme=theme_var.get(), cols=int(cols_var.get()), date_text=fmt_date(rec.get("loadedDateMillis")))
+            try:
+                cur_cols = max(2, min(8, int(cols_var.get())))
+            except Exception:
+                cur_cols = 6
+            export_contact_sheet_poster(
+                rec, photos, Path(out_p),
+                theme=theme_var.get(),
+                cols=cur_cols,
+                date_text=date_txt,
+                show_filename=bool(show_fn_var.get()),
+                auto_rotate_portrait=bool(auto_rot_var.get()),
+                auto_invert_negative=bool(auto_inv_var.get()),
+            )
             messagebox.showinfo("导出成功", f"已生成高清 35mm 接触印样：\n{out_p}", parent=dlg)
             dlg.destroy()
 
-        ClassicPillButton(card, text="导出高清接触印样", variant="green", height=30, radius=6, parent_bg=s.surface, command=_do_export).pack(anchor="e")
+        ClassicPillButton(foot, text="导出高清接触印样", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg="#F5F7FA", command=_do_export).pack(side="right")
+        ClassicPillButton(foot, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg="#F5F7FA", command=dlg.destroy).pack(side="right", padx=(0, 8))
+
+        self._center_dialog(dlg, min_w=960, min_h=700)
+        _schedule_preview(30)
 
     def _action_export_exif_cards_current(self):
         rec = self._current_record()
@@ -4981,7 +6054,7 @@ class RollEaseDesktopApp(tk.Tk):
             targets = [(i + 1, p) for i, p in enumerate(photos)]
 
         out_dir = photos[0].parent / "exif_cards"
-        _, frame_map = parse_shoot_notes(rec.get("shootNote"))
+        frame_map, _ = parse_notes_by_frame(rec.get("shootNote"))
         exif_by_frame = {int(e["frame"]): e for e in self.store.get_frame_exif_for_record(rec)}
         outs = []
         for fno, pp in targets:
@@ -4999,16 +6072,21 @@ class RollEaseDesktopApp(tk.Tk):
     def _edit_frame_note_dialog(self, rec: dict, frame_no: int):
         """桌面端就地编辑单帧拍摄参数（焦段/光圈/快门/ISO/笔记），保存后可反向同步回手机。"""
         s = self.skin
-        _, frame_map = parse_shoot_notes(rec.get("shootNote"))
+        frame_map, _ = parse_notes_by_frame(rec.get("shootNote"))
         specs = extract_frame_shooting_specs(frame_map.get(frame_no, []), None)
 
         dlg = tk.Toplevel(self)
-        dlg.title(f"编辑第 #{frame_no:02d} 帧拍摄参数与笔记 — {rec.get('filmName', '')}")
-        dlg.geometry("440x320")
-        dlg.configure(bg=s.bg)
+        dlg.withdraw()
+        dlg.title(f"编辑第 #{frame_no:02d} 张拍摄参数与笔记 — {rec.get('filmName', '')}")
         dlg.transient(self)
-        outer, card = make_classic_card(dlg, s, padx=14, pady=12)
-        outer.pack(fill="both", expand=True, padx=12, pady=12)
+        apply_windows_glass(dlg)
+
+        card, foot = self._build_dialog_chrome(
+            dlg,
+            title=f"编辑第 #{frame_no:02d} 张拍摄参数与笔记 — {rec.get('filmName', '')}",
+            subtitle="保存后支持局域网同步回手机「不胶虑」",
+            icon_name="exif",
+        )
 
         ents: dict[str, tk.Entry] = {}
         for k, lbl, val in [
@@ -5018,12 +6096,12 @@ class RollEaseDesktopApp(tk.Tk):
             ("iso", "ISO (如 400)", specs.get("iso") or ""),
             ("note", "文字笔记", specs.get("note") or ""),
         ]:
-            row = tk.Frame(card, bg=s.surface)
-            row.pack(fill="x", pady=4)
-            tk.Label(row, text=lbl, width=18, anchor="w", font=self._font(9), bg=s.surface, fg=s.muted).pack(side="left")
-            ent = tk.Entry(row, font=self._font(9), bg=s.surface_alt, fg=s.text)
+            row = tk.Frame(card, bg="#FFFFFF")
+            row.pack(fill="x", pady=5)
+            tk.Label(row, text=lbl, width=18, anchor="w", font=self._font(9, "bold"), bg="#FFFFFF", fg="#475362").pack(side="left", padx=(0, 8))
+            box, ent = self._make_styled_entry(row, font=self._font(9))
             ent.insert(0, val)
-            ent.pack(side="left", fill="x", expand=True, ipady=2)
+            box.pack(side="left", fill="x", expand=True)
             ents[k] = ent
 
         def _save_fn():
@@ -5036,7 +6114,9 @@ class RollEaseDesktopApp(tk.Tk):
             dlg.destroy()
             self._refresh_view()
 
-        ClassicPillButton(card, text="保存单帧笔记（同步回手机）", variant="green", height=30, radius=6, parent_bg=s.surface, command=_save_fn).pack(anchor="e", pady=(12, 0))
+        ClassicPillButton(foot, text="保存照片笔记（同步回手机）", variant="blue", height=self._px(32), radius=7, font=self._font(9, "bold"), parent_bg="#F5F7FA", command=_save_fn).pack(side="right")
+        ClassicPillButton(foot, text="取消", height=self._px(32), radius=7, font=self._font(9), parent_bg="#F5F7FA", command=dlg.destroy).pack(side="right", padx=(0, 8))
+        self._center_dialog(dlg, min_w=560, min_h=430)
 
     def _pick_dir_into(self, entry: tk.Entry):
         d = filedialog.askdirectory(title="选择本地成片总根目录")
@@ -5053,7 +6133,7 @@ class RollEaseDesktopApp(tk.Tk):
             summary = self.store.merge_v4_dict(data)
             messagebox.showinfo(
                 "合并导入成功",
-                f"已无损合并（按 syncId Last-Write-Wins）：\n胶卷 {summary['in_stock']} 卷 · 相机 {summary['cameras']} 台 · 装拍 {summary['records']} 条 · EXIF/GPS {summary['exif_frames']} 帧",
+                f"已无损合并（按 syncId Last-Write-Wins）：\n胶卷 {summary['in_stock']} 卷 · 相机 {summary['cameras']} 台 · 装拍 {summary['records']} 条 · EXIF/GPS {summary['exif_frames']} 条",
             )
             self._refresh_view()
         except Exception as e:
@@ -5089,3 +6169,5 @@ class RollEaseDesktopApp(tk.Tk):
 if __name__ == "__main__":
     app = RollEaseDesktopApp()
     app.mainloop()
+    # 防止 tkintermapview 等第三方非 daemon 后台网络线程在关窗后拖住 pythonw.exe 进程残留
+    os._exit(0)
