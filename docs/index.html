@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>不胶虑 RollEase · 胶卷库存与拍摄记录</title>
-  <meta name="description" content="不胶虑 (RollEase) 是一款离线优先的胶卷库存与胶片拍摄记录应用：库存、装填、开拍、冲扫记录、临期提醒，以及 Windows 桌面端暗房工具。" />
+  <title>RollEase (不胶虑) · Film Stock &amp; Analog Tracker</title>
+  <meta name="description" content="RollEase (不胶虑) is an offline-first film stock inventory and analog shooting tracker with a Windows desktop darkroom companion." />
   <style>
     :root {
       --bg: #F7F7F5;
@@ -90,13 +90,13 @@
   <div class="wrap">
     <div class="topbar">
       <div class="lang-switch" role="tablist" aria-label="Language">
-        <button id="btn-zh" type="button" class="active" onclick="setLang('zh')">简体中文</button>
-        <button id="btn-en" type="button" onclick="setLang('en')">English</button>
+        <button id="btn-en" type="button" class="active" onclick="setLang('en')">English</button>
+        <button id="btn-zh" type="button" onclick="setLang('zh')">简体中文</button>
       </div>
     </div>
 
     <!-- 简体中文 -->
-    <div id="content-zh">
+    <div id="content-zh" class="hidden">
       <section class="hero">
         <img src="assets/cover.png" alt="不胶虑 App 封面" />
         <div class="text">
@@ -163,7 +163,7 @@
     </div>
 
     <!-- English -->
-    <div id="content-en" class="hidden">
+    <div id="content-en">
       <section class="hero">
         <img src="assets/cover.png" alt="RollEase App Cover" />
         <div class="text">
@@ -245,10 +245,10 @@
     (function () {
       var saved = null;
       try { saved = localStorage.getItem('rollease_lang'); } catch (e) {}
-      if (saved === 'zh' || saved === 'en') {
-        setLang(saved);
+      if (saved === 'zh') {
+        setLang('zh');
       } else {
-        setLang((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+        setLang('en');
       }
     })();
   </script>

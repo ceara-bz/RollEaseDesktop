@@ -289,9 +289,7 @@
     (function () {
       var saved = null;
       try { saved = localStorage.getItem('rollease_lang'); } catch (e) {}
-      if (saved === 'zh' || saved === 'en') {
-        setLang(saved);
-      } else if ((navigator.language || '').toLowerCase().startsWith('zh')) {
+      if (saved === 'zh') {
         setLang('zh');
       }
     })();

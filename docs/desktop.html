@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>桌面端（Windows）· 不胶虑 RollEase</title>
-  <meta name="description" content="不胶虑 RollEase 桌面端（Windows）页面：检查 GitHub 上的最新版本、更新日期并下载。" />
+  <title>Desktop (Windows) · RollEase (不胶虑)</title>
+  <meta name="description" content="RollEase Desktop (Windows): check the latest GitHub release, release date, and download." />
   <style>
     :root {
       --bg: #F7F7F5; --surface: #FFFFFF; --text: #1F1F1D; --muted: #666660;
@@ -76,53 +76,53 @@
 <body>
   <div class="wrap">
     <div class="topbar">
-      <p><a id="backLink" href="index.html">← 返回不胶虑首页</a></p>
+      <p><a id="backLink" href="index.html">← Back to RollEase Home</a></p>
       <div class="lang-switch" role="tablist" aria-label="Language">
-        <button id="btn-zh" type="button" class="active" onclick="setLang('zh')">简体中文</button>
-        <button id="btn-en" type="button" onclick="setLang('en')">English</button>
+        <button id="btn-en" type="button" class="active" onclick="setLang('en')">English</button>
+        <button id="btn-zh" type="button" onclick="setLang('zh')">简体中文</button>
       </div>
     </div>
 
-    <h1 id="pageHeading">不胶虑 · 桌面端<span class="tagline">（Windows）</span></h1>
+    <h1 id="pageHeading">RollEase Desktop <span class="tagline">(Windows)</span></h1>
     <p class="lead" id="pageLead">
-      不胶虑 RollEase Desktop：胶卷库存、相机与拍摄记录、EXIF / GPS 批量写入、暗房翻拍负转正。
-      Windows 单文件 exe，免安装；数据库保存在 exe 同目录的 <code>rollease_desktop.db</code>。
+      RollEase Desktop: film stock inventory, camera &amp; roll tracking, batch EXIF / GPS writing, and 16-bit negative conversion.
+      Portable single-file Windows exe; the database is stored next to the exe as <code>rollease_desktop.db</code>.
     </p>
 
     <section class="panel" aria-labelledby="check-title">
-      <h2 id="check-title">检查 GitHub 最新版本</h2>
+      <h2 id="check-title">Check Latest Release on GitHub</h2>
       <p class="lead" id="checkDesc" style="margin-top:0">
-        点击从 GitHub 读取桌面端最新 Release，显示<strong>版本号</strong>与<strong>更新日期</strong>。
+        Fetch the latest desktop release from GitHub to view its <strong>version</strong> and <strong>release date</strong>.
       </p>
-      <button class="btn primary" id="checkBtn" type="button">检查最新版本</button>
-      <div id="status" role="status">正在检查 GitHub…</div>
+      <button class="btn primary" id="checkBtn" type="button">Check Latest Version</button>
+      <div id="status" role="status">Checking GitHub…</div>
       <div id="result" hidden>
         <dl class="kv">
-          <dt id="lblVer">版本号</dt><dd id="ver"></dd>
-          <dt id="lblDate">更新日期</dt><dd id="date"></dd>
-          <dt id="lblTitle">发布标题</dt><dd id="title"></dd>
-          <dt id="lblAsset">安装包</dt><dd id="asset"></dd>
+          <dt id="lblVer">Version</dt><dd id="ver"></dd>
+          <dt id="lblDate">Release Date</dt><dd id="date"></dd>
+          <dt id="lblTitle">Release Title</dt><dd id="title"></dd>
+          <dt id="lblAsset">Installer</dt><dd id="asset"></dd>
         </dl>
         <div class="links">
-          <a class="btn primary" id="download" href="#" rel="noopener">下载最新 exe</a>
-          <a class="btn" id="releaseLink" href="#" rel="noopener">在 GitHub 查看 Release</a>
+          <a class="btn primary" id="download" href="#" rel="noopener">Download Latest EXE</a>
+          <a class="btn" id="releaseLink" href="#" rel="noopener">View Release on GitHub</a>
         </div>
         <p class="note" id="sourceNote"></p>
       </div>
     </section>
 
-    <h2 id="srcHeading">反馈与源码</h2>
+    <h2 id="srcHeading">Feedback &amp; Source Code</h2>
     <p class="lead" id="issueLine">
-      使用问题 / Bug 反馈（与桌面端下载分开）：
+      Questions / bug reports:
       <a href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">GitHub Issues</a>
     </p>
     <p class="lead" id="repoLine">
-      桌面端源码：<a href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a>
-      · <a href="https://github.com/ceara-bz/RollEaseDesktop/releases" target="_blank" rel="noopener">所有版本</a>
+      Source code: <a href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a>
+      · <a href="https://github.com/ceara-bz/RollEaseDesktop/releases" target="_blank" rel="noopener">All Releases</a>
     </p>
 
     <footer id="pageFooter">
-      不胶虑 RollEase · 与任何相机、胶卷或软件厂商均无关联。
+      RollEase (不胶虑) · Not affiliated with any camera, film, or software manufacturer.
     </footer>
   </div>
 
@@ -133,7 +133,7 @@
       var btn = document.getElementById('checkBtn');
       var statusEl = document.getElementById('status');
       var resultEl = document.getElementById('result');
-      var currentLang = 'zh';
+      var currentLang = 'en';
       var lastData = null;
       var lastStatusKey = 'checking';
       var lastErrorMsg = '';
@@ -307,10 +307,10 @@
 
       var saved = null;
       try { saved = localStorage.getItem('rollease_lang'); } catch (e) {}
-      if (saved === 'zh' || saved === 'en') {
-        window.setLang(saved);
+      if (saved === 'zh') {
+        window.setLang('zh');
       } else {
-        window.setLang((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+        window.setLang('en');
       }
 
       btn.addEventListener('click', check);

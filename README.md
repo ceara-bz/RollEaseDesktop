@@ -1,48 +1,48 @@
-# 不胶虑 · 桌面端（RollEase Desktop）
+# RollEase Desktop (不胶虑)
 
 <p align="left">
-  <strong>简体中文</strong> | <a href="README_EN.md">English</a> ·
-  <a href="https://ceara-bz.github.io/RollEaseDesktop/">官网 / Website</a> ·
-  <a href="https://github.com/ceara-bz/RollEaseDesktop/releases/latest">最新下载 / Releases</a> ·
-  <a href="https://ceara-bz.github.io/RollEaseDesktop/privacy.html">隐私政策 / Privacy</a>
+  <strong>English</strong> | <a href="README_ZH.md">简体中文</a> ·
+  <a href="https://ceara-bz.github.io/RollEaseDesktop/">Website</a> ·
+  <a href="https://github.com/ceara-bz/RollEaseDesktop/releases/latest">Releases</a> ·
+  <a href="https://ceara-bz.github.io/RollEaseDesktop/privacy.html">Privacy Policy</a>
 </p>
 
-面向胶片摄影爱好者的 Windows 桌面端胶卷管理与暗房工具，可与 Android 端「不胶虑」配合使用。
+A Windows desktop companion for analog film photographers — manage film stock, albums, EXIF/GPS metadata, contact sheets, and negative conversion alongside the **RollEase (不胶虑)** Android app.
 
-使用 **Python 3.11 + Tkinter** 构建，数据保存在本地 SQLite 数据库，支持局域网扫码同步与 WebDAV 同步。
+Built with **Python 3.11 + Tkinter**, backed by a local SQLite database, with offline LAN QR sync and optional WebDAV sync.
 
-- 官网 / 下载：https://ceara-bz.github.io/RollEaseDesktop/
-- 隐私政策：https://ceara-bz.github.io/RollEaseDesktop/privacy.html
-- 反馈（GitHub Issues）：https://github.com/ceara-bz/RollEaseDesktop/issues
+- Website / Download: https://ceara-bz.github.io/RollEaseDesktop/
+- Privacy Policy: https://ceara-bz.github.io/RollEaseDesktop/privacy.html
+- Feedback (GitHub Issues): https://github.com/ceara-bz/RollEaseDesktop/issues
 
-> 本项目为个人摄影工具，与任何相机、胶卷或软件厂商无关联；文中出现的产品名仅用于说明兼容性。
+> This is an independent personal photography tool and is not affiliated with any camera, film, or software manufacturer. Product names are mentioned solely for compatibility purposes.
 
-## 下载
+## Download
 
-- **最新版 v0.3.4**：[GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
-  - 直接下载：[RollEaseDesktop_v0.3.4_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.4/RollEaseDesktop_v0.3.4_win64.exe)
-- 单文件 exe，免安装，双击运行；数据库会生成在 exe 同目录的 `rollease_desktop.db`。
-- 版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+- **Latest release `v0.3.4`**: [GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
+  - Direct download: [RollEaseDesktop_v0.3.4_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.4/RollEaseDesktop_v0.3.4_win64.exe)
+- Standalone single-file executable — no installation required. A local `rollease_desktop.db` database is created alongside the `.exe`.
+- See [CHANGELOG.md](CHANGELOG.md) for version history.
 
-## 功能
+## Key Features
 
-- **胶卷库存、相机库与拍摄记录**：管理胶卷批次、相机、在拍/拍完/冲扫记录；支持**手机同步卷**与**纯本地相册**双模式（纯本地相册日后随时可补绑手机拍摄记录），按年份分组展示，支持搜索、筛选、星标与缩略图浏览。
-- **EXIF / GPS 批量原子写入**：把手机同步来的逐张 GPS、相机、镜头、迫冲等信息写入照片 EXIF；支持 ExifTool CSV 导入、GPX 1.1 轨迹导入/导出、交互式 GPS 坐标工作台与批量设置。写入前自动预览校验，避免写坏或错位。
-- **16-bit 线性光学密度暗房翻拍**：支持彩色负片 / 黑白负片 / 正片模式，以及 JPG / PNG / TIFF 与主流相机 RAW（`.ORF` / `.FFF` / `.3FR` / `.DNG` / `.NEF` / `.CR2` / `.CR3` / `.ARW` / `.RAF` / `.RW2` 等）；提供片基与中性灰吸管、自动识别有效画幅、九宫格比例裁切、白齿孔保留、风格预设与无损批量导出（绝不破坏原片）。
-- **整页底片对齐与接触印样**：支持整页底片照自动分格对齐编号，以及导出带预览、可选文件名、竖图横排/竖放与负片自动去色罩的接触印样（Contact Sheet）。
-- **局域网扫码同步**：手机「不胶虑」扫码 / 输入 PIN，同 Wi‑Fi 下直连同步（Sync v4 双向合并），离线可用，无账号、无云端。
-- **WebDAV 同步**：兼容坚果云、群晖、Nextcloud 等的 WebDAV 双向同步。
-- **经典银白拟物界面**：支持高分屏三级字号缩放（小 / 中 / 大）与 **简体中文 / English** 双语界面切换。
+- **Film Stock, Camera Library & Roll Tracking**: Organize film batches, cameras, and shooting/lab status. Supports both **phone-synced rolls** and **local-only albums** (which can be linked to phone shooting logs later at any time), grouped by year with search, filters, favorites, and thumbnail previews.
+- **Atomic EXIF / GPS Batch Writing**: Write per-frame GPS coordinates, camera, lens, and push/pull metadata directly into photo EXIF tags. Supports ExifTool CSV import, GPX 1.1 import/export, an interactive GPS workbench, and batch tagging with pre-write validation to prevent corruption or frame misalignment.
+- **16-bit Linear Optical-Density Negative Darkroom**: Convert color negatives, black-and-white negatives, or positive scans. Supports JPG, PNG, TIFF, and major camera RAW formats (`.ORF`, `.FFF`, `.3FR`, `.DNG`, `.NEF`, `.CR2`, `.CR3`, `.ARW`, `.RAF`, `.RW2`, etc.), with film-base & neutral-gray eyedroppers, automatic frame detection, 3×3-grid aspect-ratio cropping, white sprocket preservation, presets, and non-destructive batch export (originals are never modified).
+- **Contact Sheet Alignment & Export**: Automatically detect and align frames from full-page contact-sheet scans, and export contact sheets with live preview, optional filenames, portrait-to-landscape orientation options, and automatic negative inversion.
+- **LAN QR Sync**: Pair with the RollEase Android app over local Wi‑Fi via QR code / PIN (two-way Sync v4 merge). Works fully offline with no account or cloud required.
+- **WebDAV Sync**: Two-way sync compatible with Jianguoyun, Synology, Nextcloud, and other WebDAV servers.
+- **Classic Skeuomorphic UI**: Crisp classic silver-white desktop styling with 3-step high-DPI UI scaling (Small / Medium / Large) and **English / Simplified Chinese** interface switching.
 
-## 运行环境
+## System Requirements
 
-| 项目 | 要求 |
+| Item | Requirement |
 | --- | --- |
-| 系统 | Windows 10 / 11（64 位） |
-| Python | 3.11+（需自带 tkinter；官方安装包默认包含） |
-| 依赖 | 见 [requirements.txt](requirements.txt) |
+| OS | Windows 10 / 11 (64-bit) |
+| Python | 3.11+ (with tkinter, included in the official installer) |
+| Dependencies | See [requirements.txt](requirements.txt) |
 
-## 快速开始
+## Quick Start
 
 ```powershell
 cd RollEaseDesktop
@@ -51,52 +51,52 @@ python -m venv .venv
 .venv\Scripts\python app.py
 ```
 
-也可以直接双击 `启动_不胶虑桌面端.bat`：它会依次尝试 `.venv` 和系统 Python，缺依赖会给出提示。
+You can also double-click `启动_不胶虑桌面端.bat` on Windows to launch via `.venv` or the system Python with dependency checks.
 
-常用第三方库：Pillow、numpy、piexif、requests、qrcode、rawpy、tkintermapview。
+Main third-party packages: Pillow, numpy, piexif, requests, qrcode, rawpy, tkintermapview.
 
-> 在线地图瓦片需要联网；其余核心功能（库存、EXIF、暗房、接触印样、局域网同步）可离线使用。
+> Online map tiles require an internet connection; all other core features (inventory, EXIF/GPS, darkroom, contact sheets, and LAN sync) work completely offline.
 
-## 数据与隐私
+## Data & Privacy
 
-- 数据库：程序目录下的 `rollease_desktop.db`（已在 `.gitignore` 中忽略，不会上传）。
-- 原始照片始终留在你选择的本地文件夹；暗房处理只写 `developed/` 输出文件。
-- 局域网同步仅在本地网络内点对点传输；WebDAV 只连接你填写的服务器。
-- Windows 下的 WebDAV 密码使用系统 DPAPI 加密后存储，不保存明文。
-- 本仓库不包含任何密钥、账号或私人数据。
+- Database: stored locally as `rollease_desktop.db` next to the app/exe (ignored in `.gitignore`).
+- Original photo folders are never overwritten; darkroom exports write into a `developed/` subfolder.
+- LAN sync transfers directly peer-to-peer on your local network; WebDAV connects only to the server you configure.
+- WebDAV passwords on Windows are encrypted via system DPAPI and never saved in plaintext.
+- No API keys, accounts, or private data are included in this repository.
 
-## 目录结构
+## Project Structure
 
 ```text
 RollEaseDesktop/
-├── app.py                     # Tkinter 主窗口与全部界面逻辑
-├── glass_theme.py             # 经典银白拟物控件与主题引擎
-├── i18n.py                    # 中 / 英双语词条与切换引擎
-├── sync_store.py              # SQLite 存储、Sync v4 合并、EXIF/GPS、WebDAV
-├── lan_sync.py                # 局域网 HTTP 同步服务（PIN 防护）
-├── film_darkroom.py           # 16-bit 线性负片翻拍暗房调色引擎
-├── contact_sheet_matcher.py   # 整页底片照自动分格对齐
-├── export_sheets.py           # 接触印样（Contact Sheet）渲染与导出
-├── version.py                 # 版本号
+├── app.py                     # Main Tkinter application & UI logic
+├── glass_theme.py             # Classic skeuomorphic widgets & theme engine
+├── i18n.py                    # Bilingual (zh-CN / en-US) strings & switcher
+├── sync_store.py              # SQLite storage, Sync v4 merge, EXIF/GPS, WebDAV
+├── lan_sync.py                # Local HTTP sync server (PIN-protected)
+├── film_darkroom.py           # 16-bit linear negative inversion & grading engine
+├── contact_sheet_matcher.py   # Full-page contact sheet auto-alignment
+├── export_sheets.py           # Contact sheet renderer & exporter
+├── version.py                 # Single source of truth for app version
 ├── requirements.txt
-├── test_desktop.py            # 自动化回归测试
-├── assets/classic/            # 界面图标（自制 PNG）
-├── assets/app.ico             # exe 图标
-├── docs/                      # GitHub Pages：双语官网 + 桌面端下载页 + 隐私政策
-├── .github/                   # CI 与 Issue 模板
+├── test_desktop.py            # Automated regression test suites
+├── assets/classic/            # Custom UI icons (PNG)
+├── assets/app.ico             # Application icon
+├── docs/                      # GitHub Pages: bilingual site, download & privacy
+├── .github/                   # CI workflow & Issue templates
 ├── CHANGELOG.md
-└── 启动_不胶虑桌面端.bat      # Windows 一键启动脚本
+└── 启动_不胶虑桌面端.bat      # Windows one-click launcher
 ```
 
-## 测试
+## Testing
 
 ```powershell
 .venv\Scripts\python test_desktop.py
 ```
 
-覆盖：Sync v4 + GPS/EXIF 写回校验、局域网同步并发与 PIN 锁定、皮肤、手机记录与本地文件夹绑定、GPS 工作台与 GPX 导入、暗房引擎、整页底片对齐、接触印样导出、中英双语切换与 UI 缩放/平移等。
+Covers Sync v4 & GPS/EXIF write verification, LAN sync concurrency & PIN lock, theming, phone-record & local-folder binding, GPS workbench & GPX import, the negative darkroom engine, contact-sheet alignment & export, bilingual i18n switching, and zoom/pan UI checks.
 
-## 打包 Windows exe
+## Building Windows EXE
 
 ```powershell
 .venv\Scripts\pip install pyinstaller
@@ -105,15 +105,15 @@ RollEaseDesktop/
   --add-data "assets;assets" --collect-all tkintermapview app.py
 ```
 
-产物在 `dist\RollEaseDesktop.exe`。单文件 exe 首次启动需解包，稍慢；数据库与设置保存在 **exe 同目录**的 `rollease_desktop.db`（不是临时目录），因此请把 exe 放到一个可写目录运行。
+The single-file binary is output to `dist\RollEaseDesktop.exe`. Because database files and settings are persisted next to the `.exe` itself, please place it in a writable directory.
 
-## 相关链接
+## Related Links
 
-- 官网：https://ceara-bz.github.io/RollEaseDesktop/
-- 隐私政策：https://ceara-bz.github.io/RollEaseDesktop/privacy.html
-- 反馈 / Issue：https://github.com/ceara-bz/RollEaseDesktop/issues
-- 发布页：https://github.com/ceara-bz/RollEaseDesktop/releases
+- Website: https://ceara-bz.github.io/RollEaseDesktop/
+- Privacy Policy: https://ceara-bz.github.io/RollEaseDesktop/privacy.html
+- Feedback / Issues: https://github.com/ceara-bz/RollEaseDesktop/issues
+- Releases: https://github.com/ceara-bz/RollEaseDesktop/releases
 
-## 许可
+## License
 
 [MIT License](LICENSE)
