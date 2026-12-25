@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>不胶虑 RollEase · 胶卷库存与拍摄记录</title>
-  <meta name="description" content="不胶虑 (RollEase) 是一款离线优先的胶卷库存与胶片拍摄记录 Android 应用：库存、装填、开拍、冲扫记录、临期提醒。" />
+  <meta name="description" content="不胶虑 (RollEase) 是一款离线优先的胶卷库存与胶片拍摄记录应用：库存、装填、开拍、冲扫记录、临期提醒，以及 Windows 桌面端暗房工具。" />
   <style>
     :root {
       --bg: #F7F7F5;
@@ -35,7 +35,32 @@
       line-height: 1.7;
       -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 56px; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 28px 20px 56px; }
+    .topbar { display: flex; justify-content: flex-end; align-items: center; margin-bottom: 18px; }
+    .lang-switch {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 4px;
+    }
+    .lang-switch button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+    .lang-switch button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
     .hero { display: flex; gap: 32px; align-items: center; flex-wrap: wrap; }
     .hero img { width: 190px; height: auto; border-radius: 28px; box-shadow: 0 18px 40px rgba(0,0,0,.18); }
     .hero .text { flex: 1; min-width: 260px; }
@@ -58,73 +83,174 @@
     ul { color: var(--muted); padding-left: 20px; }
     footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
     a.inline { color: var(--accent); }
+    .hidden { display: none; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <section class="hero">
-      <img src="assets/cover.png" alt="不胶虑 App 封面" />
-      <div class="text">
-        <h1>不胶虑 <small>RollEase</small></h1>
-        <p class="tagline">胶卷库存 · 装填开拍 · 冲扫记录</p>
-        <p class="lead">
-          一款离线优先的胶片摄影工具：把胶卷库存按种类管好、过期时间心里有数，
-          装填、开拍、回卷一路留下记录。数据只存在你自己的设备上。
-        </p>
-        <div class="links">
-          <a class="btn primary" href="privacy.html">隐私政策 / Privacy Policy</a>
-          <a class="btn" href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">反馈与建议</a>
-          <a class="btn" href="desktop.html">桌面端（Windows）</a>
-        </div>
-      </div>
-    </section>
-
-    <h2>主要功能</h2>
-    <div class="cards">
-      <div class="card">
-        <h3>胶片库存</h3>
-        <p>按胶卷种类合并显示，剩余卷数与最近过期倒计时一目了然；支持列表 / 网格与临期自动提醒。</p>
-      </div>
-      <div class="card">
-        <h3>装填 · 开拍 · 回卷</h3>
-        <p>从库存装填胶片到相机，逐卷记录相机、日期与张数；拍完回卷，一键归档。</p>
-      </div>
-      <div class="card">
-        <h3>冲扫与记录</h3>
-        <p>送冲、收片、费用与拍摄海报统计；支持按时间筛选、分享长图。</p>
-      </div>
-      <div class="card">
-        <h3>离线优先</h3>
-        <p>无需注册账号，不接广告 / 统计 SDK；可选 WebDAV 与局域网同步，数据由你掌控。</p>
+    <div class="topbar">
+      <div class="lang-switch" role="tablist" aria-label="Language">
+        <button id="btn-zh" type="button" class="active" onclick="setLang('zh')">简体中文</button>
+        <button id="btn-en" type="button" onclick="setLang('en')">English</button>
       </div>
     </div>
 
-    <h2>隐私与数据</h2>
-    <p class="lead">
-      不胶虑不要求账号，主要数据都保存在本机；只有当你主动提交反馈时才会发送反馈内容。
-      完整说明见 <a class="inline" href="privacy.html">隐私政策</a>（中 / English）。
-    </p>
+    <!-- 简体中文 -->
+    <div id="content-zh">
+      <section class="hero">
+        <img src="assets/cover.png" alt="不胶虑 App 封面" />
+        <div class="text">
+          <h1>不胶虑 <small>RollEase</small></h1>
+          <p class="tagline">胶卷库存 · 装填开拍 · 冲扫记录</p>
+          <p class="lead">
+            一款离线优先的胶片摄影工具：把胶卷库存按种类管好、过期时间心里有数，
+            装填、开拍、回卷一路留下记录。数据只存在你自己的设备上。
+          </p>
+          <div class="links">
+            <a class="btn primary" href="privacy.html">隐私政策 / Privacy Policy</a>
+            <a class="btn" href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">反馈与建议</a>
+            <a class="btn" href="desktop.html">桌面端（Windows）</a>
+          </div>
+        </div>
+      </section>
 
-    <h2>反馈与支持</h2>
-    <p class="lead">
-      App 内「设置 → 问题与 Bug 反馈」可直接提交，也可以到
-      <a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">GitHub Issues</a>
-      反馈问题或建议（可附图）。
-    </p>
+      <h2>主要功能</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>胶片库存</h3>
+          <p>按胶卷种类合并显示，剩余卷数与最近过期倒计时一目了然；支持列表 / 网格与临期自动提醒。</p>
+        </div>
+        <div class="card">
+          <h3>装填 · 开拍 · 回卷</h3>
+          <p>从库存装填胶片到相机，逐卷记录相机、日期与张数；拍完回卷，一键归档。</p>
+        </div>
+        <div class="card">
+          <h3>冲扫与记录</h3>
+          <p>送冲、收片、费用与拍摄海报统计；支持按时间筛选、分享长图。</p>
+        </div>
+        <div class="card">
+          <h3>离线优先</h3>
+          <p>无需注册账号，不接广告 / 统计 SDK；可选 WebDAV 与局域网同步，数据由你掌控。</p>
+        </div>
+      </div>
 
-    <h2>桌面端（Windows）</h2>
-    <p class="lead">
-      Windows 配套桌面端：胶卷库存、EXIF / GPS 批量写入、暗房翻拍负转正。
-      <a class="inline" href="desktop.html">检查 GitHub 最新版本 / 下载 →</a>
-    </p>
-    <p class="lead">
-      桌面端 GitHub：<a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a>
-    </p>
+      <h2>隐私与数据</h2>
+      <p class="lead">
+        不胶虑不要求账号，主要数据都保存在本机；只有当你主动提交反馈时才会发送反馈内容。
+        完整说明见 <a class="inline" href="privacy.html">隐私政策</a>（中 / English）。
+      </p>
 
-    <footer>
-      <p>不胶虑 RollEase · 与任何相机、胶卷或软件厂商均无关联；文中出现的产品名仅用于说明兼容性。</p>
-      <p>GitHub：<a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a></p>
-    </footer>
+      <h2>反馈与支持</h2>
+      <p class="lead">
+        App 内「设置 → 问题与 Bug 反馈」可直接提交，也可以到
+        <a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">GitHub Issues</a>
+        反馈问题或建议（可附图）。
+      </p>
+
+      <h2>桌面端（Windows）</h2>
+      <p class="lead">
+        Windows 配套桌面端：胶卷库存、EXIF / GPS 批量写入、暗房翻拍负转正。
+        <a class="inline" href="desktop.html">检查 GitHub 最新版本 / 下载 →</a>
+      </p>
+      <p class="lead">
+        桌面端 GitHub：<a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a>
+      </p>
+
+      <footer>
+        <p>不胶虑 RollEase · 与任何相机、胶卷或软件厂商均无关联；文中出现的产品名仅用于说明兼容性。</p>
+        <p>GitHub：<a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a></p>
+      </footer>
+    </div>
+
+    <!-- English -->
+    <div id="content-en" class="hidden">
+      <section class="hero">
+        <img src="assets/cover.png" alt="RollEase App Cover" />
+        <div class="text">
+          <h1>RollEase <small>不胶虑</small></h1>
+          <p class="tagline">Film Stock Inventory · Roll Tracker · Desktop Darkroom</p>
+          <p class="lead">
+            An offline-first toolkit for analog film photographers: organize your fridge film stock,
+            track expiration dates, and log loading, shooting, and rewinding roll by roll.
+            All data stays on your own devices.
+          </p>
+          <div class="links">
+            <a class="btn primary" href="privacy.html">Privacy Policy</a>
+            <a class="btn" href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">Feedback &amp; Issues</a>
+            <a class="btn" href="desktop.html">Desktop (Windows)</a>
+          </div>
+        </div>
+      </section>
+
+      <h2>Key Features</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>Film Stock Inventory</h3>
+          <p>Group rolls by film stock with remaining counts and expiry countdowns at a glance. List/grid views and automatic expiry reminders included.</p>
+        </div>
+        <div class="card">
+          <h3>Load · Shoot · Archive</h3>
+          <p>Load film from inventory into your cameras, record dates, frame counts, and settings roll by roll, then rewind and archive with one tap.</p>
+        </div>
+        <div class="card">
+          <h3>Lab &amp; Shooting Posters</h3>
+          <p>Track lab submissions, scans, expenses, and shooting stats. Filter by time range and export shareable summary posters.</p>
+        </div>
+        <div class="card">
+          <h3>Offline-First &amp; Private</h3>
+          <p>No account required, no ad or analytics SDKs. Optional local LAN QR sync and WebDAV keep your data completely under your control.</p>
+        </div>
+      </div>
+
+      <h2>Privacy &amp; Data</h2>
+      <p class="lead">
+        RollEase requires no sign-up and stores all core data locally on your device. Information is only sent if you choose to submit feedback.
+        Read the full <a class="inline" href="privacy.html">Privacy Policy</a> (English / 简体中文).
+      </p>
+
+      <h2>Feedback &amp; Support</h2>
+      <p class="lead">
+        Submit feedback directly from <em>Settings → Feedback &amp; Bug Reports</em> in the app, or open an issue on
+        <a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop/issues" target="_blank" rel="noopener">GitHub Issues</a>
+        (screenshots welcome).
+      </p>
+
+      <h2>Windows Desktop Companion</h2>
+      <p class="lead">
+        Companion desktop app for Windows: film roll management, batch EXIF / GPS writing, 16-bit negative conversion, and contact sheet export.
+        <a class="inline" href="desktop.html">Check latest GitHub Release / Download →</a>
+      </p>
+      <p class="lead">
+        GitHub repository: <a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a>
+      </p>
+
+      <footer>
+        <p>RollEase (不胶虑) · Not affiliated with any camera, film, or software manufacturer; product names are mentioned solely for compatibility.</p>
+        <p>GitHub: <a class="inline" href="https://github.com/ceara-bz/RollEaseDesktop" target="_blank" rel="noopener">github.com/ceara-bz/RollEaseDesktop</a></p>
+      </footer>
+    </div>
   </div>
+
+  <script>
+    function setLang(lang) {
+      var isZh = lang === 'zh';
+      document.getElementById('content-zh').classList.toggle('hidden', !isZh);
+      document.getElementById('content-en').classList.toggle('hidden', isZh);
+      document.getElementById('btn-zh').classList.toggle('active', isZh);
+      document.getElementById('btn-en').classList.toggle('active', !isZh);
+      document.documentElement.lang = isZh ? 'zh-CN' : 'en';
+      document.title = isZh ? '不胶虑 RollEase · 胶卷库存与拍摄记录' : 'RollEase (不胶虑) · Film Stock & Analog Tracker';
+      try { localStorage.setItem('rollease_lang', lang); } catch (e) {}
+    }
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('rollease_lang'); } catch (e) {}
+      if (saved === 'zh' || saved === 'en') {
+        setLang(saved);
+      } else {
+        setLang((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+      }
+    })();
+  </script>
 </body>
 </html>

@@ -284,10 +284,17 @@
       document.getElementById('btn-en').classList.toggle('active', lang === 'en');
       document.getElementById('btn-zh').classList.toggle('active', lang === 'zh');
       document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      try { localStorage.setItem('rollease_lang', lang); } catch (e) {}
     }
-    if ((navigator.language || '').toLowerCase().startsWith('zh')) {
-      setLang('zh');
-    }
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('rollease_lang'); } catch (e) {}
+      if (saved === 'zh' || saved === 'en') {
+        setLang(saved);
+      } else if ((navigator.language || '').toLowerCase().startsWith('zh')) {
+        setLang('zh');
+      }
+    })();
   </script>
 </body>
 </html>
