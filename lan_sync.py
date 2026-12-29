@@ -80,6 +80,68 @@ def _render_mobile_page(pin_hint: str, status_msg: str = "") -> bytes:
     return page.encode("utf-8")
 
 
+def list_lan_ipv4_candidates() -> list[tuple[str, str]]:
+    """
+    枚举本机全部非环回 IPv4 地址并按局域网优先级排序：
+    返回 [(ip, label), ...]，将 192.168.* / 10.* 排在最前，Clash/TUN (198.18.*) 与链路本地 (169.254.*) 标记为虚拟并排后。
+    """
+    found: set[str] = set()
+    primary = detect_lan_ip()
+    if primary and primary != "127.0.0.1":
+        found.add(primary)
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127."):
+                found.add(ip)
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.getfqdn(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127."):
+                found.add(ip)
+    except Exception:
+        pass
+
+    def _rank(ip: str) -> tuple[int, str]:
+        if ip.startswith("198.18.") or ip.startswith("198.19."):
+            return (4, ip)
+        if ip.startswith("169.254."):
+            return (5, ip)
+        if ip.startswith("192.168."):
+            return (0, ip)
+        if ip.startswith("10."):
+            return (1, ip)
+        if ip.startswith("172."):
+            try:
+                second = int(ip.split(".")[1])
+                if 16 <= second <= 31:
+                    return (2, ip)
+            except Exception:
+                pass
+        return (3, ip)
+
+    ranked = sorted(found, key=_rank)
+    out: list[tuple[str, str]] = []
+    for ip in ranked:
+        if ip.startswith("198.18.") or ip.startswith("198.19."):
+            tag = "虚拟/代理网卡 (TUN)"
+        elif ip.startswith("169.254."):
+            tag = "链路本地"
+        elif ip.startswith("192.168."):
+            tag = "局域网 Wi-Fi/以太网"
+        elif ip.startswith("10."):
+            tag = "内网"
+        else:
+            tag = "其他网卡"
+        out.append((ip, f"{ip}  ({tag})"))
+    if not out:
+        out.append(("127.0.0.1", "127.0.0.1  (仅本机环回)"))
+    return out
+
+
 class LanSyncServer:
     """后台线程运行的无账号局域网同步服务器。"""
 
@@ -97,7 +159,9 @@ class LanSyncServer:
         self.on_log = on_log
         self.on_merged = on_merged
         self.port = port
-        self.lan_ip = bind_host or detect_lan_ip()
+        self._explicit_bind = bind_host is not None
+        self.lan_ip = bind_host or (list_lan_ipv4_candidates()[0][0])
+        self.display_ip = self.lan_ip
         self._pin_lock = threading.Lock()
         self.pin = self._gen_pin()
         self.fail_count: dict[str, int] = {}
@@ -113,11 +177,20 @@ class LanSyncServer:
     def is_running(self) -> bool:
         return self._httpd is not None
 
+    def set_display_ip(self, ip: str) -> None:
+        clean = (ip or "").strip()
+        if clean:
+            self.display_ip = clean
+            self.lan_ip = clean
+
     @property
     def url(self) -> str:
-        actual_host = self._httpd.server_address[0] if self._httpd else self.lan_ip
         actual_port = self._httpd.server_address[1] if self._httpd else self.port
-        return f"http://{actual_host}:{actual_port}"
+        if self._httpd and self._httpd.server_address[0] not in ("0.0.0.0", ""):
+            host = self._httpd.server_address[0]
+        else:
+            host = self.display_ip or self.lan_ip
+        return f"http://{host}:{actual_port}"
 
     @property
     def qr_payload(self) -> str:
@@ -205,7 +278,7 @@ class LanSyncServer:
                     store = DesktopStore(server_ref.db_path)
                     try:
                         summary = store.merge_v4_dict(incoming)
-                        merged_dict = store.build_v4_json_dict()
+                        merged_dict = store.build_v4_json_dict(include_previews=True)
                     except Exception as e:
                         server_ref._emit_log(f"LAN API 合并异常：{e}")
                         self._send(500, json.dumps({"error": "merge failed"}).encode("utf-8"), "application/json; charset=utf-8")
@@ -292,11 +365,15 @@ class LanSyncServer:
                 self._send(404, b"Not Found", "text/plain; charset=utf-8")
 
         self.is_loopback_fallback = False
+        bind_target = self.lan_ip if self._explicit_bind else "0.0.0.0"
+        if not self._explicit_bind and self.lan_ip == "127.0.0.1":
+            bind_target = "127.0.0.1"
+            self.is_loopback_fallback = True
         try:
-            self._httpd = ThreadingHTTPServer((self.lan_ip, self.port), Handler)
+            self._httpd = ThreadingHTTPServer((bind_target, self.port), Handler)
         except OSError:
             try:
-                self._httpd = ThreadingHTTPServer((self.lan_ip, 0), Handler)
+                self._httpd = ThreadingHTTPServer((bind_target, 0), Handler)
             except OSError:
                 self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
                 self.is_loopback_fallback = True

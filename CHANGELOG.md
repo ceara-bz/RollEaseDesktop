@@ -2,6 +2,20 @@
 
 更早记录与完整源码提交历史见 [Releases](https://github.com/ceara-bz/RollEaseDesktop/releases) 与 `git log`。
 
+## v0.3.6 — 2026-12-29
+
+- **Sync v4 跨端互通全面升级**：
+  - 统一桌面端与 Android 端 WebDAV 默认路径为 `FilmStock/filmstock_backup.json`，新增异步「测试连接」与「双向合并同步」并显示上次同步时间；
+  - 完整支持 5 类删除墓碑（胶卷 / 相机 / 装拍记录 / 冲扫店 / 单帧 GPS），杜绝跨端删除后复活；
+  - 新增冲扫店档案（`labProfiles`）双向同步、桌面端局域网同步回传接触印样预览条（`rollPreviews`）供手机端查看；
+  - 新增 `CameraSwapCodec` 半卷换机身解析（`current_camera_name` / `resolve_camera_for_frame`），EXIF 写入可按帧记录实际拍摄机身；
+  - 局域网同步服务新增多网卡 IP 选择器（监听 `0.0.0.0`），并补齐桌面端胶卷库存 / 相机 / 装拍记录管理；
+  - 严格保护本地自定义胶卷封面（`iconBase64`），并隔离桌面端未归档的 `local-*` 纯本地占位卷。
+- **模块化架构梳理与静态错误修复**：
+  - 将 `app.py`（6,470 行）与 `sync_store.py`（2,263 行）拆分为 `darkroom_view.py`、`gps_view.py`、`sync_stock_view.py`、`album_dialogs.py`、`desktop_assets.py` 与 `exif_gpx.py` 等独立职责模块，100% 保持向后兼容；
+  - 同步更新 GitHub Actions CI `Byte-compile` 编译清单；
+  - 修复 `i18n.py` 中重复键与 `app.py` 未使用导入，通过全部 11 套回归测试。
+
 ## v0.3.5 — 2026-12-25
 
 - **全套内置图标与新应用图标**：正式打包 **173 款自制矢量胶卷封面**、**36 款相机品牌 LOGO** 与 `film_catalog.json` 至 `assets/icons/`（兼容 PyInstaller 单文件 `.exe` 独立运行）；在「胶卷库存」卡片列表、右侧相册抬头、左侧胶卷目录树及「我的相机库」全面显示（纯数字相册如 `123` 不误匹配，相机库支持按品牌/经典机型智能识别 LOGO）；同步更新窗口图标、`app.ico` 与官网封面图为无水印「拟物 3」新图标。

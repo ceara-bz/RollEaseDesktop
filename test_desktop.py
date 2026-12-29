@@ -294,10 +294,10 @@ def test_gps_workbench_and_gpx_import():
             assert n == 3
             store.set_frame_gps(42, 2, 31.2304, 121.4737, camera="Nikon F3")
             store.clear_frame_gps(42, 3)
-            rows = {e["frame"]: e for e in store.get_all_frame_exif_logs() if e["recordId"] == 42}
+            rows = {e["frame"]: e for e in store.get_all_frame_exif_logs(include_deleted=True) if e["recordId"] == 42}
             assert rows[1]["latitude"] == 35.6762
             assert rows[2]["latitude"] == 31.2304
-            assert rows[3]["latitude"] is None
+            assert rows[3]["latitude"] is None and rows[3]["deletedAtMillis"] > 0
         finally:
             store.conn.close()
 
@@ -363,8 +363,10 @@ def test_review_v017_contracts():
                     {"recordId": 88, "frame": 1, "timestampMs": 1765600100000, "latitude": 35.0, "longitude": 135.0, "camera": "Leica M6"},
                 ],
             })
-            row1 = [e for e in store.get_frame_exif_for_record(rec) if e["frame"] == 1][0]
-            assert row1["latitude"] is None and row1["longitude"] is None, row1
+            # 默认查询不复活已清除的旧坐标；含墓碑查询确认 lat/lon 仍为空
+            assert [e for e in store.get_frame_exif_for_record(rec) if e["frame"] == 1] == []
+            row1 = [e for e in store.get_frame_exif_for_record(rec, include_deleted=True) if e["frame"] == 1][0]
+            assert row1["latitude"] is None and row1["longitude"] is None and row1["deletedAtMillis"] > 0, row1
 
             # V0.1.8: 绑定本地/手机卷时迁移 frame_exif_logs 必须携带 updatedAtMillis
             local_dir = tmp / "local_roll"
@@ -1054,6 +1056,118 @@ def test_darkroom_pro_exports_frame_edit_and_i18n():
         assert prev["mismatch"] is False and prev["sample"] == [(1, "a.jpg"), (3, "c.jpg")], prev
 
 
+def test_cross_platform_interop_v4_suite():
+    """全面验证双端互通 P0/P1/P2 修复：local-* 隔离、iconBase64 保真、recordSyncId 关联、GPS 双向回写、5 类墓碑、半卷换机身 EXIF、CRUD、多网卡排序与接触预览。"""
+    import base64
+    from lan_sync import list_lan_ipv4_candidates
+    from sync_store import current_camera_name, resolve_camera_for_frame, write_roll_exif
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        store = DesktopStore(tmp / "interop.db")
+        try:
+            # 1. local-* 纯本地相册绝不导出到手机端 Sync v4
+            pdir = tmp / "local_123"
+            pdir.mkdir()
+            Image.new("RGB", (120, 80), (140, 120, 100)).save(pdir / "IMG_0001.jpg", "JPEG")
+            Image.new("RGB", (120, 80), (100, 140, 120)).save(pdir / "IMG_0002.jpg", "JPEG")
+            Image.new("RGB", (120, 80), (120, 100, 140)).save(pdir / "IMG_0003.jpg", "JPEG")
+            store.import_local_photo_folders(pdir)
+            exported_0 = store.build_v4_json_dict()
+            assert not any(str(r.get("syncId", "")).startswith("local-") for r in exported_0["loadRecords"]), "local-* 不应泄漏到 Sync v4"
+
+            # 2. 自定义胶卷封面 iconBase64 往返保真
+            fake_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
+            store.merge_v4_dict({
+                "formatVersion": 4,
+                "app": "FilmStock",
+                "films": [{
+                    "id": 1, "syncId": "film-cov-1", "name": "Kodak Gold 200", "format": "135",
+                    "storedDateMillis": 1765000000000, "expiryDateMillis": 1796000000000,
+                    "location": "冰箱", "iconBase64": fake_b64, "addedAtMillis": 1765000000000,
+                    "status": 0, "updatedAtMillis": 1765000000000,
+                }],
+                "cameras": [{
+                    "id": 1, "syncId": "cam-f3", "name": "Nikon F3", "format": "135",
+                    "createdAtMillis": 1765000000000, "updatedAtMillis": 1765000000000,
+                }],
+                "loadRecords": [{
+                    "id": 99, "syncId": "rec-swap-1", "filmId": 1, "filmName": "Kodak Gold 200",
+                    "expiryDateMillis": 1796000000000, "loadedDateMillis": 1765000000000,
+                    "camera": "Nikon F3(2张) → Leica M6", "finished": True, "stage": 2,
+                    "shotCount": 3, "totalFrames": 3, "createdAtMillis": 1765000000000,
+                    "updatedAtMillis": 1765000000000, "albumRelPath": str(pdir),
+                    "albumUpdatedAtMillis": 1765000000000,
+                }],
+                "labProfiles": [{
+                    "id": "lab-1", "name": "极光冲扫", "scanner": "Frontier SP-3000", "priceText": "¥35",
+                    "updatedAtMillis": 1765000000000,
+                }],
+                "frameExifLogs": [{
+                    "recordId": 777, "recordSyncId": "rec-swap-1", "frame": 1,
+                    "timestampMs": 1765000001000, "latitude": 31.2304, "longitude": 121.4737, "camera": "",
+                }],
+            })
+            # 远端发回空封面不应抹除本地 iconBase64
+            store.merge_v4_dict({
+                "formatVersion": 4, "app": "FilmStock",
+                "films": [{
+                    "id": 1, "syncId": "film-cov-1", "name": "Kodak Gold 200", "format": "135",
+                    "storedDateMillis": 1765000000000, "expiryDateMillis": 1796000000000,
+                    "location": "冰箱", "iconBase64": None, "addedAtMillis": 1765000000000,
+                    "status": 0, "updatedAtMillis": 1765000005000,
+                }],
+            })
+            exp_1 = store.build_v4_json_dict(include_previews=True)
+            assert exp_1["films"][0]["iconBase64"] == fake_b64, "自定义胶卷封面 iconBase64 应保真"
+            assert exp_1["labProfiles"][0]["name"] == "极光冲扫"
+            assert "rec-swap-1" in (exp_1.get("rollPreviews") or {}), "局域网同步应生成接触印样条预览"
+
+            # 3. recordSyncId 对齐：尽管远端传来 recordId=777 而本地 remoteId=99，仍精准命中
+            rec = [r for r in store.get_load_records() if r["syncId"] == "rec-swap-1"][0]
+            exif_rows = store.get_frame_exif_for_record(rec)
+            assert len(exif_rows) == 1 and abs(exif_rows[0]["latitude"] - 31.2304) < 1e-4
+
+            # 4. 桌面设置/清除 GPS 双向回写 shootNote 并写墓碑
+            store.set_frame_gps(99, 2, 35.6895, 139.6917, record_sync_id="rec-swap-1")
+            rec2 = [r for r in store.get_load_records() if r["syncId"] == "rec-swap-1"][0]
+            assert "GPS 35.689500,139.691700" in (rec2.get("shootNote") or "")
+            store.clear_frame_gps(99, 2, record_sync_id="rec-swap-1")
+            rec3 = [r for r in store.get_load_records() if r["syncId"] == "rec-swap-1"][0]
+            assert "35.689500" not in (rec3.get("shootNote") or "")
+            exp_2 = store.build_v4_json_dict()
+            assert "rec-swap-1#2" in exp_2["tombstones"]["exifFrames"]
+
+            # 5. 胶卷/相机/冲扫店 CRUD 与墓碑
+            store.add_film_batch("Ilford HP5", "135", 2, location="冰箱")
+            assert len([f for f in store.get_films(True) if f["name"] == "Ilford HP5"]) == 2
+            store.adjust_film_group_count("Ilford HP5", "135", "冰箱", -1)
+            assert len([f for f in store.get_films(True) if f["name"] == "Ilford HP5"]) == 1
+            store.delete_camera("cam-f3")
+            store.delete_lab_profile("lab-1")
+            exp_3 = store.build_v4_json_dict()
+            assert "cam-f3" in exp_3["tombstones"]["cameras"]
+            assert "lab-1" in exp_3["tombstones"]["labs"]
+
+            # 6. 半卷换机身按帧写入不同 EXIF Model
+            assert current_camera_name("Nikon F3(2张) → Leica M6") == "Leica M6"
+            assert resolve_camera_for_frame("Nikon F3(2张) → Leica M6", 1) == "Nikon F3"
+            assert resolve_camera_for_frame("Nikon F3(2张) → Leica M6", 2) == "Nikon F3"
+            assert resolve_camera_for_frame("Nikon F3(2张) → Leica M6", 3) == "Leica M6"
+            w_cnt, _g_cnt, _sk, _fl = write_roll_exif(pdir, rec3, [], allow_mismatch=True)
+            assert w_cnt == 3
+            import piexif
+            m1 = piexif.load(str(pdir / "IMG_0001.jpg"))["0th"][piexif.ImageIFD.Model].decode("utf-8")
+            m3 = piexif.load(str(pdir / "IMG_0003.jpg"))["0th"][piexif.ImageIFD.Model].decode("utf-8")
+            assert m1 == "Nikon F3" and m3 == "Leica M6", (m1, m3)
+
+            # 7. 多网卡候选排序
+            cands = list_lan_ipv4_candidates()
+            assert len(cands) >= 1 and all(len(item) == 2 for item in cands)
+        finally:
+            store.conn.close()
+
+
 if __name__ == "__main__":
     test_desktop_skins()
     test_local_folder_import_and_phone_bind()
@@ -1065,4 +1179,5 @@ if __name__ == "__main__":
     test_note_embedded_gps_and_contact_sheet_matcher()
     test_darkroom_pro_exports_frame_edit_and_i18n()
     test_ui_zoom_pan_and_zero_flash()
-    print("RollEaseDesktop tests: ALL 10 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, NOTE-GPS & CONTACT SHEET ALIGN, PRO DARKROOM/EXPORTS/I18N, ZERO-FLASH PS ZOOM UI) PASSED")
+    test_cross_platform_interop_v4_suite()
+    print("RollEaseDesktop tests: ALL 11 SUITES (CLASSIC LOCAL-FIRST, PHONE BIND, GPS/GPX, ATOMIC EXIF, LAN SYNC, CONTRACTS, FILM DARKROOM, NOTE-GPS & CONTACT SHEET ALIGN, PRO DARKROOM/EXPORTS/I18N, ZERO-FLASH PS ZOOM UI, CROSS-PLATFORM INTEROP V4) PASSED")

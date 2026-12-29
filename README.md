@@ -19,8 +19,8 @@ Built with **Python 3.11 + Tkinter**, backed by a local SQLite database, with of
 
 ## Download
 
-- **Latest release `v0.3.5`**: [GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
-  - Direct download: [RollEaseDesktop_v0.3.5_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.5/RollEaseDesktop_v0.3.5_win64.exe)
+- **Latest release `v0.3.6`**: [GitHub Releases](https://github.com/ceara-bz/RollEaseDesktop/releases/latest)
+  - Direct download: [RollEaseDesktop_v0.3.6_win64.exe](https://github.com/ceara-bz/RollEaseDesktop/releases/download/v0.3.6/RollEaseDesktop_v0.3.6_win64.exe)
 - Standalone single-file executable — no installation required. A local `rollease_desktop.db` database is created alongside the `.exe`.
 - See [CHANGELOG.md](CHANGELOG.md) for version history.
 
